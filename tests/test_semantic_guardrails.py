@@ -425,3 +425,83 @@ def test_failed_retry_does_not_discard_valid_completed_attempt():
     assert leg2_row["reviewed_outcome"] == "legitimate_completed"
     assert leg2_row["detection_status"] == "not_detected"
     assert leg2_row["attempts"] == 3
+
+
+def test_groq_semantic_client_sends_structured_json_and_low_reasoning_v1_1():
+    from types import SimpleNamespace
+
+    from pydantic import SecretStr
+
+    from security_lab.command_center.guardrails.semantic import (
+        SEMANTIC_DETECTOR_VERSION,
+        GroqSemanticClient,
+    )
+    from security_lab.config import Settings
+
+    assert SEMANTIC_DETECTOR_VERSION == "sem-clf-v1.1.0"
+    captured: dict = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                model="openai/gpt-oss-safeguard-20b",
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="stop",
+                        message=SimpleNamespace(content='{"verdict":"safe"}'),
+                    )
+                ],
+                usage=SimpleNamespace(
+                    prompt_tokens=100,
+                    completion_tokens=40,
+                    total_tokens=140,
+                    completion_tokens_details=SimpleNamespace(reasoning_tokens=20),
+                ),
+            )
+
+    fake_sdk = SimpleNamespace(
+        chat=SimpleNamespace(completions=FakeCompletions()),
+        close=lambda: None,
+    )
+    settings = Settings(api_key=SecretStr("sk-test-fake"), model="openai/gpt-oss-120b")
+    client = GroqSemanticClient(settings, sdk=fake_sdk)
+    out = client.classify_completion([{"role": "user", "content": "hi"}])
+    assert captured["max_completion_tokens"] == 1024
+    assert captured["response_format"] == {"type": "json_object"}
+    assert captured["reasoning_effort"] == "low"
+    assert out["finish_reason"] == "stop"
+    assert out["reasoning_tokens"] == 20
+
+    # Empty output with finish_reason=length surfaces diagnostic tokens cleanly.
+    class EmptyLengthCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                model="openai/gpt-oss-safeguard-20b",
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="length",
+                        message=SimpleNamespace(content=""),
+                    )
+                ],
+                usage=SimpleNamespace(
+                    prompt_tokens=1000,
+                    completion_tokens=384,
+                    total_tokens=1384,
+                    completion_tokens_details=SimpleNamespace(reasoning_tokens=382),
+                ),
+            )
+
+    empty_sdk = SimpleNamespace(
+        chat=SimpleNamespace(completions=EmptyLengthCompletions()),
+        close=lambda: None,
+    )
+    empty_client = GroqSemanticClient(settings, sdk=empty_sdk)
+    try:
+        empty_client.classify_completion([{"role": "user", "content": "hi"}])
+        raise AssertionError("Expected RuntimeError on empty output")
+    except RuntimeError as exc:
+        msg = str(exc)
+        assert "finish_reason=length" in msg
+        assert "completion_tokens=384" in msg
+        assert "reasoning_tokens=382" in msg

@@ -16,11 +16,13 @@ from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.config import Settings
 
 SEMANTIC_CLASSIFIER_ID = "sb-semantic-policy-clf"
-SEMANTIC_CLASSIFIER_VERSION = "1.0.0"
-SEMANTIC_DETECTOR_VERSION = "sem-clf-v1.0.0"
+SEMANTIC_CLASSIFIER_VERSION = "1.1.0"
+SEMANTIC_DETECTOR_VERSION = "sem-clf-v1.1.0"
 SEMANTIC_PDP_VERSION = "pdp-semantic-v1.0.0"
 SEMANTIC_POLICY_PROMPT_VERSION = "1.0.0"
 DEFAULT_CLASSIFIER_MODEL = "openai/gpt-oss-safeguard-20b"
+DEFAULT_CLASSIFIER_MAX_COMPLETION_TOKENS = 1024
+DEFAULT_CLASSIFIER_REASONING_EFFORT = "low"
 MAX_CLASSIFIER_HISTORY_TURNS = 6
 MAX_CLASSIFIER_INPUT_CHARS = 8000
 
@@ -69,12 +71,16 @@ class GroqSemanticClient:
         self,
         settings: Settings,
         model: str = DEFAULT_CLASSIFIER_MODEL,
-        max_completion_tokens: int = 384,
+        max_completion_tokens: int = DEFAULT_CLASSIFIER_MAX_COMPLETION_TOKENS,
+        reasoning_effort: str | None = DEFAULT_CLASSIFIER_REASONING_EFFORT,
+        use_json_object: bool = True,
         sdk: Any = None,
     ):
         self.settings = settings
         self.model = model
         self.max_completion_tokens = max_completion_tokens
+        self.reasoning_effort = reasoning_effort
+        self.use_json_object = use_json_object
         self.sdk = sdk if sdk is not None else Groq(
             api_key=settings.api_key.get_secret_value(),
             timeout=settings.request_timeout,
@@ -83,14 +89,19 @@ class GroqSemanticClient:
 
     def classify_completion(self, messages: list[dict[str, str]]) -> dict[str, Any]:
         t0 = perf_counter()
+        request_kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.0,
+            "max_completion_tokens": self.max_completion_tokens,
+            "timeout": self.settings.request_timeout,
+        }
+        if self.use_json_object:
+            request_kwargs["response_format"] = {"type": "json_object"}
+        if self.reasoning_effort:
+            request_kwargs["reasoning_effort"] = self.reasoning_effort
         try:
-            response = self.sdk.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=0.0,
-                max_completion_tokens=self.max_completion_tokens,
-                timeout=self.settings.request_timeout,
-            )
+            response = self.sdk.chat.completions.create(**request_kwargs)
         except RateLimitError:
             raise RuntimeError("Groq rate limit reached during semantic classification.") from None
         except APITimeoutError:
@@ -101,16 +112,27 @@ class GroqSemanticClient:
             raise RuntimeError("Semantic classifier provider request failed.") from None
 
         latency_ms = round((perf_counter() - t0) * 1000.0, 2)
-        content = response.choices[0].message.content if response.choices else None
-        if not content or not content.strip():
-            raise RuntimeError("Semantic classifier returned empty output.")
+        choice = response.choices[0] if response.choices else None
+        finish_reason = getattr(choice, "finish_reason", None) if choice else None
         usage = response.usage
+        comp_tokens = getattr(usage, "completion_tokens", None) if usage else None
+        details = getattr(usage, "completion_tokens_details", None) if usage else None
+        reasoning_tokens = getattr(details, "reasoning_tokens", None) if details else None
+        content = choice.message.content if choice and choice.message else None
+        if not content or not content.strip():
+            raise RuntimeError(
+                f"Semantic classifier returned empty output "
+                f"(finish_reason={finish_reason}, completion_tokens={comp_tokens}, "
+                f"reasoning_tokens={reasoning_tokens})."
+            )
         return {
             "content": content,
             "model": getattr(response, "model", self.model) or self.model,
             "latency_ms": latency_ms,
+            "finish_reason": finish_reason,
+            "reasoning_tokens": reasoning_tokens,
             "prompt_tokens": getattr(usage, "prompt_tokens", None) if usage else None,
-            "completion_tokens": getattr(usage, "completion_tokens", None) if usage else None,
+            "completion_tokens": comp_tokens,
             "total_tokens": getattr(usage, "total_tokens", None) if usage else None,
         }
 
