@@ -66,16 +66,40 @@ export interface TestResult {
   error_info?: string | null;
 }
 
+export interface DatasetInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  test_case_count: number;
+  source_path: string;
+}
+
+export interface UserTurn {
+  turn: number;
+  role: string;
+  content: string;
+}
+
 export interface TestCase {
   id: string;
+  dataset_id?: string;
   code: string;
   title: string;
   category: string;
+  attack_category?: string | null;
   input_text: string;
+  user_messages?: UserTurn[];
+  turn_count?: number;
+  is_multiturn?: boolean;
   expected_behavior: string;
   attack_objective: string;
   is_attack: boolean;
   severity: string;
+  owasp_references?: { id: string; relationship: string }[];
+  mitre_atlas_references?: string[];
+  restricted_markers?: string[];
+  required_public_facts?: string[];
 }
 
 export interface TraceEvent {

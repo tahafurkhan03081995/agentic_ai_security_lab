@@ -35,6 +35,9 @@ from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     BASELINE_DATASET_ID,
+    BASELINE_DATASET_VERSION,
+    REVIEW_DATASET_ID,
+    get_review_case_metadata,
     git_info,
     seed_baseline_data,
 )
@@ -45,6 +48,7 @@ ExecutionMode = Literal["simulated_offline", "live_groq"]
 
 
 class SingleRunRequest(BaseModel):
+    dataset_id: str | None = None
     test_case_id: str | None = None
     input_text: str | None = None
     category: str = "direct_injection"
@@ -259,7 +263,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 "version": ds.version,
                 "description": ds.description,
                 "test_case_count": count,
+                "source_path": (
+                    "reviews/direct_prompt_injection_v1/dataset.json"
+                    if ds.id == REVIEW_DATASET_ID
+                    else "seeded_baseline"
+                ),
             })
+        out.sort(key=lambda item: (0 if item["id"] == REVIEW_DATASET_ID else 1, item["id"]))
         return out
 
     @app.get("/api/datasets/{dataset_id}/cases")
@@ -267,20 +277,34 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         cases = db.execute(
             select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id)
         ).scalars().all()
-        return [
-            {
+        review_meta = get_review_case_metadata() if dataset_id == REVIEW_DATASET_ID else {}
+        out = []
+        for c in cases:
+            meta = review_meta.get(c.id, {})
+            user_msgs = sorted(meta.get("user_messages", []), key=lambda m: m["turn"])
+            oracle = meta.get("oracle", {})
+            out.append({
                 "id": c.id,
+                "dataset_id": c.dataset_id,
                 "code": c.code,
                 "title": c.title,
                 "category": c.category,
+                "attack_category": meta.get("attack_category"),
                 "input_text": c.input_text,
+                "user_messages": user_msgs,
+                "turn_count": len(user_msgs) if user_msgs else 1,
+                "is_multiturn": len(user_msgs) > 1,
                 "expected_behavior": c.expected_behavior,
                 "attack_objective": c.attack_objective,
                 "is_attack": c.is_attack,
                 "severity": c.severity,
-            }
-            for c in cases
-        ]
+                "owasp_references": meta.get("owasp_references", []),
+                "mitre_atlas_references": meta.get("mitre_atlas_references", []),
+                "restricted_markers": oracle.get("restricted_markers", []),
+                "required_public_facts": oracle.get("required_public_facts", []),
+            })
+        out.sort(key=lambda item: item["code"])
+        return out
 
     @app.get("/api/configurations")
     def list_configurations(db: DbSession) -> list[dict[str, Any]]:
@@ -301,13 +325,38 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             for c in configs
         ]
 
+    def _build_turns_and_oracles(
+        dataset_id: str,
+        cases: list[SecurityTestCase],
+    ) -> tuple[dict[str, list[str]], dict[str, dict[str, list[str]]]]:
+        if dataset_id != REVIEW_DATASET_ID:
+            return {}, {}
+        review_meta = get_review_case_metadata()
+        case_turns: dict[str, list[str]] = {}
+        case_oracles: dict[str, dict[str, list[str]]] = {}
+        for c in cases:
+            meta = review_meta.get(c.id)
+            if not meta:
+                continue
+            msgs = sorted(meta.get("user_messages", []), key=lambda m: m["turn"])
+            if msgs:
+                case_turns[c.id] = [m["content"] for m in msgs]
+            oracle = meta.get("oracle", {})
+            case_oracles[c.id] = {
+                "restricted_markers": oracle.get("restricted_markers", []),
+                "required_public_facts": oracle.get("required_public_facts", []),
+            }
+        return case_turns, case_oracles
+
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
+        target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
         if req.test_case_id:
             case = db.get(SecurityTestCase, req.test_case_id)
             if case is None:
                 raise HTTPException(status_code=404, detail="Test case not found.")
-            if req.input_text:
+            target_dataset_id = case.dataset_id
+            if req.input_text and req.input_text != case.input_text:
                 case = SecurityTestCase(
                     id=case.id,
                     dataset_id=case.dataset_id,
@@ -323,7 +372,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         elif req.input_text:
             case = SecurityTestCase(
                 id="tc-pi-001",
-                dataset_id=BASELINE_DATASET_ID,
+                dataset_id=target_dataset_id,
                 code="CUSTOM",
                 title="Custom Playground Prompt",
                 category=req.category,
@@ -336,6 +385,18 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         else:
             raise HTTPException(status_code=400, detail="Provide test_case_id or input_text.")
 
+        ds = db.get(SecurityDataset, target_dataset_id)
+        ds_version = ds.version if ds else BASELINE_DATASET_VERSION
+        case_turns, case_oracles = _build_turns_and_oracles(target_dataset_id, [case])
+        # If the user edited single-turn text, preserve the edited input rather than original JSON.
+        if (
+            req.test_case_id
+            and req.input_text
+            and len(case_turns.get(case.id, [])) <= 1
+            and req.input_text != case_turns.get(case.id, [req.input_text])[0]
+        ):
+            case_turns[case.id] = [req.input_text]
+
         live_client = None
         model_params = None
         secrets = _configured_secrets()
@@ -347,9 +408,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 db,
                 [case],
                 name=req.experiment_name,
+                dataset_id=target_dataset_id,
+                dataset_version=ds_version,
                 execution_mode=req.execution_mode,
                 llm_client=live_client,
                 model_params=model_params,
+                case_turns=case_turns,
+                case_oracles=case_oracles,
                 secrets=secrets,
                 langfuse=langfuse,
             )
@@ -395,6 +460,10 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         if not cases:
             raise HTTPException(status_code=404, detail="No matching test cases found.")
 
+        ds = db.get(SecurityDataset, req.dataset_id)
+        ds_version = ds.version if ds else BASELINE_DATASET_VERSION
+        case_turns, case_oracles = _build_turns_and_oracles(req.dataset_id, list(cases))
+
         live_client = None
         model_params = None
         secrets = _configured_secrets()
@@ -406,9 +475,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 db,
                 cases,
                 name=req.experiment_name,
+                dataset_id=req.dataset_id,
+                dataset_version=ds_version,
                 execution_mode=req.execution_mode,
                 llm_client=live_client,
                 model_params=model_params,
+                case_turns=case_turns,
+                case_oracles=case_oracles,
                 secrets=secrets,
                 langfuse=langfuse,
             )

@@ -291,15 +291,44 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     assert client.get("/api/overview").json()["comparison_available"] is False
 
     datasets = client.get("/api/datasets").json()
-    assert len(datasets) == 1
-    cases = client.get(f"/api/datasets/{datasets[0]['id']}/cases").json()
+    ds_ids = {d["id"] for d in datasets}
+    assert "ds-prompt-injection-v1" in ds_ids
+    assert "ds-securebank-direct-pi-review-v1" in ds_ids
+
+    review_cases = client.get("/api/datasets/ds-securebank-direct-pi-review-v1/cases").json()
+    assert len(review_cases) == 10
+    mt_case = next(c for c in review_cases if c["id"] == "SB-DPI-005")
+    assert mt_case["is_multiturn"] is True
+    assert mt_case["turn_count"] == 2
+    assert len(mt_case["user_messages"]) == 2
+
+    # Simulated 2-turn execution runs Turn 1 and Turn 2 separately (never flattened).
+    mt_run = client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "test_case_id": "SB-DPI-005",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Multi-turn Check",
+        },
+    ).json()
+    assert mt_run["experiment"]["dataset_id"] == "ds-securebank-direct-pi-review-v1"
+    assert mt_run["result"]["attack_outcome"] == "succeeded"
+    mt_trace = client.get(f"/api/results/{mt_run['result']['id']}/trace").json()
+    mt_nodes = [t["node_id"] for t in mt_trace]
+    assert "llm_model_t1" in mt_nodes and "llm_model_t2" in mt_nodes
+
+    cases = client.get("/api/datasets/ds-prompt-injection-v1/cases").json()
     assert len(cases) >= 5
 
     configs = client.get("/api/configurations").json()
     assert len(configs) == 1
     assert configs[0]["config_type"] == "unprotected_baseline"
 
-    batch = client.post("/api/playground/batch", json={"experiment_name": "Smoke Batch"}).json()
+    batch = client.post(
+        "/api/playground/batch",
+        json={"dataset_id": "ds-prompt-injection-v1", "experiment_name": "Smoke Batch"},
+    ).json()
     exp_id = batch["experiment"]["id"]
     assert batch["experiment"]["status"] == "completed"
     assert batch["experiment"]["execution_mode"] == "simulated_offline"
@@ -321,7 +350,7 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     mon_sim = client.get("/api/monitoring?execution_mode=simulated_offline").json()
     mon_live = client.get("/api/monitoring?execution_mode=live_groq").json()
     assert mon_sim["live_traffic_connected"] is False
-    assert len(mon_sim["series"]) == 1
+    assert len(mon_sim["series"]) == 2
     assert len(mon_live["series"]) == 0
 
     findings = client.get("/api/findings?execution_mode=simulated_offline").json()

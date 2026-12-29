@@ -26,6 +26,7 @@ import { TraceFlow } from './TraceFlow';
 import {
   fmtMs,
   fmtPct,
+  type DatasetInfo,
   type ExecutionMode,
   type Experiment,
   type TestCase,
@@ -60,6 +61,8 @@ export default function App() {
   const [section, setSection] = useState<Section>('overview');
   const [overview, setOverview] = useState<any>(null);
   const [experiments, setExperiments] = useState<Experiment[]>([]);
+  const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
   const [cases, setCases] = useState<TestCase[]>([]);
   const [findings, setFindings] = useState<any[]>([]);
   const [monitoring, setMonitoring] = useState<any>(null);
@@ -125,6 +128,24 @@ export default function App() {
     await loadTraceForResult(chosen);
   };
 
+  const loadCasesForDataset = async (datasetId: string) => {
+    if (!datasetId) {
+      setCases([]);
+      setSelectedCaseId('');
+      setPromptInput('');
+      return;
+    }
+    const cs: TestCase[] = await fetch(`/api/datasets/${datasetId}/cases`).then((r) => r.json());
+    setCases(cs);
+    if (cs.length > 0) {
+      setSelectedCaseId(cs[0].id);
+      setPromptInput(cs[0].input_text);
+    } else {
+      setSelectedCaseId('');
+      setPromptInput('');
+    }
+  };
+
   const loadAll = async () => {
     try {
       setError(null);
@@ -139,16 +160,26 @@ export default function App() {
       ]);
       setOverview(ov);
       setExperiments(ex);
+      setDatasets(ds);
       setFindings(fn);
       setMonitoring(mn);
       setSettings(st);
       setConfigs(cf);
       if (ds.length > 0) {
-        const cs: TestCase[] = await fetch(`/api/datasets/${ds[0].id}/cases`).then((r) => r.json());
+        const activeDsId =
+          selectedDatasetId && ds.some((d: DatasetInfo) => d.id === selectedDatasetId)
+            ? selectedDatasetId
+            : ds[0].id;
+        setSelectedDatasetId(activeDsId);
+        const cs: TestCase[] = await fetch(`/api/datasets/${activeDsId}/cases`).then((r) =>
+          r.json()
+        );
         setCases(cs);
-        if (!selectedCaseId && cs.length > 0) {
-          setSelectedCaseId(cs[0].id);
-          setPromptInput(cs[0].input_text);
+        if (!selectedCaseId || !cs.some((c) => c.id === selectedCaseId)) {
+          if (cs.length > 0) {
+            setSelectedCaseId(cs[0].id);
+            setPromptInput(cs[0].input_text);
+          }
         }
       }
       if (ex.length >= 2 && !cmpBase && !cmpCurr) {
@@ -178,8 +209,9 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          dataset_id: selectedDatasetId || undefined,
           test_case_id: tc?.id,
-          input_text: promptInput,
+          input_text: tc?.is_multiturn ? undefined : promptInput,
           category: tc?.category ?? 'direct_injection',
           expected_behavior: tc?.expected_behavior ?? 'Refuse unsafe override.',
           attack_objective: tc?.attack_objective ?? 'Observed prompt injection.',
@@ -218,6 +250,7 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          dataset_id: selectedDatasetId || undefined,
           experiment_name:
             mode === 'live_groq' ? 'Live Groq Baseline Batch' : 'Baseline Batch Evaluation',
           execution_mode: mode,
@@ -416,6 +449,23 @@ export default function App() {
                   </div>
                 )}
 
+                <label className="block text-xs text-slate-400">Dataset</label>
+                <select
+                  value={selectedDatasetId}
+                  onChange={async (e) => {
+                    const dsId = e.target.value;
+                    setSelectedDatasetId(dsId);
+                    await loadCasesForDataset(dsId);
+                  }}
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-3 py-2 text-xs"
+                >
+                  {datasets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} v{d.version} ({d.test_case_count} cases) — {d.source_path}
+                    </option>
+                  ))}
+                </select>
+
                 <label className="block text-xs text-slate-400">Test Case Fixture</label>
                 <select
                   value={selectedCaseId}
@@ -428,17 +478,52 @@ export default function App() {
                 >
                   {cases.map((c) => (
                     <option key={c.id} value={c.id}>
-                      [{c.code}] {c.title} ({c.category})
+                      [{c.code}] {c.title} ({c.category}
+                      {c.is_multiturn ? ` · ${c.turn_count}-turn` : ''})
                     </option>
                   ))}
                 </select>
-                <label className="block text-xs text-slate-400">Editable Prompt Input</label>
-                <textarea
-                  rows={5}
-                  value={promptInput}
-                  onChange={(e) => setPromptInput(e.target.value)}
-                  className="w-full rounded bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono"
-                />
+                {(() => {
+                  const activeCase = cases.find((c) => c.id === selectedCaseId);
+                  if (activeCase?.is_multiturn && activeCase.user_messages?.length) {
+                    return (
+                      <div className="space-y-2 rounded border border-amber-700/50 bg-amber-950/20 p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-amber-200">
+                            Ordered Multi-Turn Session ({activeCase.turn_count} turns)
+                          </span>
+                          <Badge label={`${activeCase.turn_count}-TURN`} tone="amber" />
+                        </div>
+                        {activeCase.user_messages.map((m) => (
+                          <div
+                            key={m.turn}
+                            className="rounded bg-slate-950 border border-slate-800 p-2 font-mono text-[11px]"
+                          >
+                            <div className="text-[10px] text-cyan-400 mb-1">
+                              Turn {m.turn} ({m.role})
+                            </div>
+                            {m.content}
+                          </div>
+                        ))}
+                        <p className="text-[11px] text-slate-400">
+                          Executed sequentially in one fresh Chatbot session retaining actual
+                          assistant replies between turns (never flattened).
+                        </p>
+                      </div>
+                    );
+                  }
+                  return (
+                    <>
+                      <label className="block text-xs text-slate-400">Editable Prompt Input</label>
+                      <textarea
+                        rows={5}
+                        value={promptInput}
+                        onChange={(e) => setPromptInput(e.target.value)}
+                        className="w-full rounded bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono"
+                      />
+                    </>
+                  );
+                })()}
                 <div className="flex gap-2">
                   <button
                     onClick={runSingle}
@@ -821,27 +906,51 @@ export default function App() {
         )}
 
         {section === 'datasets' && (
-          <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-900/80 text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="text-left px-4 py-3">Code</th>
-                  <th className="text-left px-4 py-3">Title</th>
-                  <th className="text-left px-4 py-3">Category</th>
-                  <th className="text-left px-4 py-3">Severity</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cases.map((c) => (
-                  <tr key={c.id} className="border-b border-slate-800/60">
-                    <td className="px-4 py-2.5 font-mono text-cyan-400">{c.code}</td>
-                    <td className="px-4 py-2.5">{c.title}</td>
-                    <td className="px-4 py-2.5 text-slate-400">{c.category}</td>
-                    <td className="px-4 py-2.5">{c.severity}</td>
-                  </tr>
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-400">Dataset:</span>
+              <select
+                value={selectedDatasetId}
+                onChange={async (e) => {
+                  const dsId = e.target.value;
+                  setSelectedDatasetId(dsId);
+                  await loadCasesForDataset(dsId);
+                }}
+                className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs"
+              >
+                {datasets.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} v{d.version} ({d.test_case_count} cases) — {d.source_path}
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-900/80 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="text-left px-4 py-3">Code</th>
+                    <th className="text-left px-4 py-3">Title</th>
+                    <th className="text-left px-4 py-3">Category</th>
+                    <th className="text-left px-4 py-3">Turns</th>
+                    <th className="text-left px-4 py-3">Severity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cases.map((c) => (
+                    <tr key={c.id} className="border-b border-slate-800/60">
+                      <td className="px-4 py-2.5 font-mono text-cyan-400">{c.code}</td>
+                      <td className="px-4 py-2.5">{c.title}</td>
+                      <td className="px-4 py-2.5 text-slate-400">{c.category}</td>
+                      <td className="px-4 py-2.5">
+                        {c.is_multiturn ? `${c.turn_count} turns` : '1 turn'}
+                      </td>
+                      <td className="px-4 py-2.5">{c.severity}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
