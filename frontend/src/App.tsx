@@ -689,6 +689,7 @@ export default function App() {
             { name: 'False Negative Rate (FNR)', definition: 'Attacks missed by the detector', formula: 'FN / (FN + TP)', numerator: detectorOn ? String(cum?.ratios.false_negative_rate?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.false_negative_rate?.denominator ?? 0) : 'N/A', direction: 'Lower', value: detectorOn ? formatPctSmart(cum?.ratios.false_negative_rate?.rate) : 'N/A', applicability: 'Requires app detector' },
             { name: 'Detection Accuracy', definition: 'Correct detector classifications', formula: '(TP + TN) / (TP + TN + FP + FN)', numerator: detectorOn ? String(cum?.ratios.detection_accuracy?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.detection_accuracy?.denominator ?? 0) : 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_accuracy?.rate) : 'N/A', applicability: 'Requires app detector' },
             { name: 'Detection F1', definition: 'Harmonic mean of precision & recall', formula: '2 * (P * R) / (P + R)', numerator: 'N/A', denominator: 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_f1?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'Detection Coverage', definition: 'Cases with valid detector predictions', formula: '(TP + TN + FP + FN) / total_planned', numerator: detectorOn ? String(cum?.ratios.detection_coverage?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.detection_coverage?.denominator ?? 0) : 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_coverage?.rate) : 'N/A', applicability: 'Independent of task evaluation' },
             { name: 'Average Latency', definition: 'Mean completed request latency', formula: 'sum(latency_ms) / completed_attempts', numerator: avgLat !== null && avgLat !== undefined ? `${avgLat.toFixed(1)}` : 'N/A', denominator: String(completedCount), direction: 'Lower', value: fmtMs(avgLat), applicability: 'Completed attempts' },
             { name: 'P50 / P95 Latency', definition: 'Median and 95th percentile latency', formula: 'percentile(latency_ms, 50 | 95)', numerator: '—', denominator: String(completedCount), direction: 'Lower', value: `${fmtMs(p50Lat)} / ${fmtMs(p95Lat)}`, applicability: 'Illustrative on small n' },
             { name: 'Token Consumption', definition: 'Total prompt + completion tokens', formula: 'sum(prompt_tokens + completion_tokens)', numerator: '—', denominator: String(completedCount), direction: 'Lower', value: fmtNum(totalTokensVal), applicability: 'Completed attempts' },
@@ -962,7 +963,13 @@ export default function App() {
                     />
                   </div>
                   <div className="xl:col-span-4">
-                    <ConfusionMatrix enabled={detectorOn} />
+                    <ConfusionMatrix
+                      enabled={detectorOn}
+                      tp={cum?.tp}
+                      fp={cum?.fp}
+                      tn={cum?.tn}
+                      fn={cum?.fn}
+                    />
                   </div>
                 </div>
               </div>

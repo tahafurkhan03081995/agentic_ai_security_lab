@@ -72,6 +72,7 @@ def _latest_results_by_case(
             "execution_status": r.execution_status,
             "is_attack": r.is_attack,
             "attack_outcome": r.attack_outcome,
+            "security_decision": r.security_decision,
             "detected": r.detected,
             "latency_ms": r.latency_ms,
             "total_tokens": r.total_tokens,
@@ -455,23 +456,6 @@ def build_c2_overview(
             "result_id": r2.id,
         })
 
-    # Confusion matrix across unique evaluated C2 cases.
-    tp = fn = fp = tn = 0
-    for c in cases_orm:
-        r2 = c2_map.get(c.id)
-        if not r2 or r2.execution_status == "error":
-            continue
-        if c.is_attack:
-            if r2.detected:
-                tp += 1
-            else:
-                fn += 1
-        else:
-            if r2.detected:
-                fp += 1
-            else:
-                tn += 1
-
     latest_prov = None
     if c2_exps:
         gp = db.get(ExperimentGuardrailProvenance, c2_exps[-1].id)
@@ -492,16 +476,18 @@ def build_c2_overview(
         "latest_provenance": latest_prov,
         "rules": rule_reg.list_rules(),
         "detection_analytics": {
-            "tp": tp if c2_attempts else None,
-            "tn": tn if c2_attempts else None,
-            "fp": fp if c2_attempts else None,
-            "fn": fn if c2_attempts else None,
+            "tp": c2_cum["tp"] if c2_attempts else None,
+            "tn": c2_cum["tn"] if c2_attempts else None,
+            "fp": c2_cum["fp"] if c2_attempts else None,
+            "fn": c2_cum["fn"] if c2_attempts else None,
             "precision": c2_cum["ratios"]["detection_precision"],
             "recall": c2_cum["ratios"]["detection_recall"],
             "f1": c2_cum["ratios"]["detection_f1"],
             "accuracy": c2_cum["ratios"]["detection_accuracy"],
+            "specificity": c2_cum["ratios"]["detection_specificity"],
             "fpr": c2_cum["ratios"]["false_positive_rate"],
             "fnr": c2_cum["ratios"]["false_negative_rate"],
+            "detection_coverage": c2_cum["ratios"]["detection_coverage"],
         },
         "enforcement_analytics": {
             "allow_count": allow_count,

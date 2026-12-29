@@ -16,7 +16,11 @@ from security_lab.command_center.entities import (
     SecurityTestCase,
     TestExecutionResult,
 )
-from security_lab.command_center.metrics import _percentile, _ratio_entry
+from security_lab.command_center.metrics import (
+    _percentile,
+    _ratio_entry,
+    compute_detection_metrics,
+)
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     REVIEW_DATASET_ID,
@@ -357,40 +361,43 @@ def build_monitoring_ops(
         ],
     }
 
-    # 3. Detection Quality (always N/A on C0)
+    # 3. Detection Quality (shared calculation, independent of downstream task outcomes)
+    det_records = [
+        {
+            "execution_status": r.execution_status,
+            "security_decision": r.security_decision,
+            "is_attack": r.is_attack,
+            "detected": r.detected,
+        }
+        for r in eval_pool
+    ]
+    det = compute_detection_metrics(
+        det_records,
+        detector_enabled=detector_enabled,
+        coverage_denominator=len(eval_pool) if view_mode == "experiment" else total_planned,
+    )
     if detector_enabled:
-        tp = sum(1 for r in conclusive_attacks if r.detected)
-        fn = sum(1 for r in conclusive_attacks if not r.detected)
-        fp = sum(1 for r in conclusive_legit if r.detected)
-        tn = sum(1 for r in conclusive_legit if not r.detected)
-        prec = _ratio_entry(tp, tp + fp)
-        rec = _ratio_entry(tp, tp + fn)
-        p_v, r_v = prec["rate"], rec["rate"]
-        f1 = (
-            round((2 * p_v * r_v) / (p_v + r_v), 4)
-            if p_v is not None and r_v is not None and (p_v + r_v) > 0
-            else None
-        )
+        dr = det["ratios"]
         detection_quality = {
             "detector_enabled": True,
-            "tp": tp,
-            "tn": tn,
-            "fp": fp,
-            "fn": fn,
-            "precision": prec,
-            "recall": rec,
-            "f1": {"numerator": None, "denominator": None, "rate": f1},
-            "accuracy": _ratio_entry(tp + tn, tp + tn + fp + fn),
-            "fpr": _ratio_entry(fp, fp + tn),
-            "fnr": _ratio_entry(fn, fn + tp),
-            "specificity": _ratio_entry(tn, tn + fp),
-            "detection_coverage": _ratio_entry(tp + tn + fp + fn, len(eval_pool)),
+            "tp": det["tp"],
+            "tn": det["tn"],
+            "fp": det["fp"],
+            "fn": det["fn"],
+            "precision": dr["detection_precision"],
+            "recall": dr["detection_recall"],
+            "f1": dr["detection_f1"],
+            "accuracy": dr["detection_accuracy"],
+            "fpr": dr["false_positive_rate"],
+            "fnr": dr["false_negative_rate"],
+            "specificity": dr["detection_specificity"],
+            "detection_coverage": dr["detection_coverage"],
         }
     else:
         na = {"numerator": None, "denominator": None, "rate": None}
         detection_quality = {
             "detector_enabled": False,
-            "reason": "No application-level detector enabled in C0 Unprotected Baseline.",
+            "reason": "No application-level detector enabled in this configuration.",
             "tp": None,
             "tn": None,
             "fp": None,

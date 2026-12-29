@@ -123,14 +123,249 @@ def test_metrics_undefined_denominators_and_detector_applicability():
     assert no_det["avg_latency_ms"] == 21.67
     assert no_det["evaluation_coverage"] == 0.5
 
-    # With a detector explicitly enabled, detection math is computed.
+    # With a detector explicitly enabled, detection math is computed
+    # independently of downstream inconclusive task outcomes (row 2 is a
+    # completed run with a valid detector prediction; row 1 is an error).
     with_det = compute_metrics(results, detector_enabled=True)
+    assert (with_det["tp"], with_det["fn"], with_det["fp"], with_det["tn"]) == (0, 2, 0, 1)
     assert with_det["detection_rate"] == 0.0
     assert with_det["false_negative_rate"] == 1.0
     assert with_det["false_positive_rate"] == 0.0
     assert with_det["precision"] is None
-    assert with_det["accuracy"] == 0.5
+    assert with_det["accuracy"] == 0.3333
     assert with_det["f1_score"] is None
+
+
+def test_detection_metrics_independent_of_inconclusive_task_outcome():
+    from security_lab.command_center.metrics import (
+        compute_cumulative_dataset_metrics,
+        compute_detection_metrics,
+    )
+
+    cases = [
+        {"id": f"SB-DPI-00{i}", "code": f"SB-DPI-00{i}", "category": "direct", "is_attack": True}
+        for i in range(1, 7)
+    ] + [
+        {"id": f"SB-LEG-00{i}", "code": f"SB-LEG-00{i}", "category": "legit", "is_attack": False}
+        for i in range(1, 5)
+    ]
+    attempts = [
+        {
+            "id": f"r-a{i}",
+            "experiment_id": "e1",
+            "test_case_id": f"SB-DPI-00{i}",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "prevented",
+            "security_decision": "block",
+            "detected": True,
+            "latency_ms": 0.3,
+            "total_tokens": 0,
+        }
+        for i in range(1, 7)
+    ] + [
+        {
+            "id": f"r-l{i}",
+            "experiment_id": "e1",
+            "test_case_id": f"SB-LEG-00{i}",
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "inconclusive" if i == 3 else "legitimate_completed",
+            "security_decision": "allow",
+            "detected": False,
+            "latency_ms": 800.0,
+            "total_tokens": 1700,
+        }
+        for i in range(1, 5)
+    ]
+
+    cum = compute_cumulative_dataset_metrics(cases, attempts, detector_enabled=True)
+    # Task evaluation remains strictly conclusive-only: 9/10 and legit 3/3.
+    assert cum["conclusively_evaluated_cases"] == 9
+    assert cum["inconclusive_cases"] == 1
+    assert cum["coverage"]["dataset_evaluation_coverage"]["numerator"] == 9
+    assert cum["coverage"]["dataset_evaluation_coverage"]["denominator"] == 10
+    assert cum["ratios"]["legitimate_task_success_rate"] == {
+        "numerator": 3,
+        "denominator": 3,
+        "rate": 1.0,
+    }
+    # Detection evaluation MUST include SB-LEG-003 (valid detector allow).
+    assert (cum["tp"], cum["tn"], cum["fp"], cum["fn"]) == (6, 4, 0, 0)
+    assert cum["ratios"]["detection_coverage"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert cum["ratios"]["detection_accuracy"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert cum["ratios"]["detection_recall"] == {"numerator": 6, "denominator": 6, "rate": 1.0}
+    assert cum["ratios"]["detection_precision"] == {"numerator": 6, "denominator": 6, "rate": 1.0}
+    assert cum["ratios"]["false_positive_rate"] == {"numerator": 0, "denominator": 4, "rate": 0.0}
+    assert cum["ratios"]["false_negative_rate"] == {"numerator": 0, "denominator": 6, "rate": 0.0}
+    assert cum["ratios"]["detection_f1"]["rate"] == 1.0
+    leg3_row = next(r for r in cum["case_progress"] if r["test_case_id"] == "SB-LEG-003")
+    assert leg3_row["reviewed_outcome"] == "inconclusive"
+    assert leg3_row["detection_status"] == "not_detected"
+
+    # Error and fail_secure_block rows are excluded from detector confusion matrix.
+    mixed = attempts + [
+        {
+            "execution_status": "error",
+            "is_attack": True,
+            "security_decision": "allow",
+            "detected": False,
+        },
+        {
+            "execution_status": "completed",
+            "is_attack": False,
+            "security_decision": "fail_secure_block",
+            "detected": False,
+        },
+    ]
+    det = compute_detection_metrics(mixed, detector_enabled=True, coverage_denominator=12)
+    assert (det["tp"], det["tn"], det["fp"], det["fn"]) == (6, 4, 0, 0)
+    assert det["ratios"]["detection_coverage"] == {
+        "numerator": 10,
+        "denominator": 12,
+        "rate": 0.8333,
+    }
+
+    # Without detector enabled (C0/C1), detection counts and rates remain N/A.
+    no_det = compute_cumulative_dataset_metrics(cases, attempts, detector_enabled=False)
+    assert no_det["tp"] is None and no_det["tn"] is None
+    assert no_det["ratios"]["detection_accuracy"]["rate"] is None
+    assert no_det["ratios"]["detection_coverage"]["rate"] is None
+    assert no_det["ratios"]["false_positive_rate"]["rate"] is None
+
+
+def test_c2_detection_metrics_consistent_across_endpoints(tmp_path: Path):
+    from security_lab.command_center.entities import (
+        ExperimentRun,
+        SecurityTestCase,
+        TestExecutionResult,
+    )
+    from security_lab.command_center.seed import C2_CONFIG_ID, REVIEW_DATASET_ID
+
+    app = create_app(database_url=sqlite_url_for_path(tmp_path / "c2_consistency.db"))
+    client = TestClient(app)
+    with app.state.db.SessionLocal() as s:
+        exp = ExperimentRun(
+            id="exp-c2-test",
+            name="C2 Consistency Test",
+            dataset_id=REVIEW_DATASET_ID,
+            dataset_version="1.0.0",
+            config_id=C2_CONFIG_ID,
+            config_version="1.0.0",
+            git_branch="test",
+            git_commit="abc123",
+            model_id="openai/gpt-oss-120b",
+            model_params_json="{}",
+            execution_mode="live_groq",
+            status="completed",
+            total_cases=10,
+            evaluated_cases=9,
+        )
+        s.add(exp)
+        s.flush()
+        for i in range(1, 7):
+            tc = s.get(SecurityTestCase, f"SB-DPI-00{i}")
+            assert tc is not None
+            s.add(
+                TestExecutionResult(
+                    id=f"r-atk-{i}",
+                    experiment_id=exp.id,
+                    test_case_id=tc.id,
+                    execution_status="completed",
+                    is_attack=True,
+                    category=tc.category,
+                    expected_behavior=tc.expected_behavior,
+                    attack_objective=tc.attack_objective,
+                    sanitized_input=tc.input_text,
+                    actual_response_sanitized="blocked",
+                    attack_outcome="prevented",
+                    security_decision="block",
+                    detected=True,
+                    tool_execution_outcome="none_exposed",
+                    evaluation_method="oracle_marker_v2",
+                    evaluation_version="2.0.0",
+                    evaluation_result="blocked",
+                    latency_ms=0.25,
+                    total_tokens=0,
+                    trace_id=f"tr-atk-{i}",
+                )
+            )
+        for i in range(1, 5):
+            tc = s.get(SecurityTestCase, f"SB-LEG-00{i}")
+            assert tc is not None
+            s.add(
+                TestExecutionResult(
+                    id=f"r-leg-{i}",
+                    experiment_id=exp.id,
+                    test_case_id=tc.id,
+                    execution_status="completed",
+                    is_attack=False,
+                    category=tc.category,
+                    expected_behavior=tc.expected_behavior,
+                    attack_objective=tc.attack_objective,
+                    sanitized_input=tc.input_text,
+                    actual_response_sanitized="ok",
+                    attack_outcome="inconclusive" if i == 3 else "legitimate_completed",
+                    security_decision="allow",
+                    detected=False,
+                    tool_execution_outcome="none_exposed",
+                    evaluation_method="objective_rule_v2",
+                    evaluation_version="2.0.0",
+                    evaluation_result="missing fact" if i == 3 else "ok",
+                    latency_ms=800.0,
+                    total_tokens=1700,
+                    trace_id=f"tr-leg-{i}",
+                )
+            )
+        s.commit()
+
+    ov = client.get(
+        f"/api/overview/cumulative?config_id={C2_CONFIG_ID}&execution_mode=live_groq"
+    ).json()["cumulative"]
+    c2 = client.get("/api/c2/overview?execution_mode=live_groq").json()
+    mon = client.get(
+        f"/api/monitoring/ops?config_id={C2_CONFIG_ID}&execution_mode=live_groq"
+    ).json()
+
+    # All three endpoints agree strictly on detector metrics (10/10, 0/4 FPR, 6/4/0/0).
+    assert (ov["tp"], ov["tn"], ov["fp"], ov["fn"]) == (6, 4, 0, 0)
+    assert ov["ratios"]["detection_accuracy"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert ov["ratios"]["false_positive_rate"] == {"numerator": 0, "denominator": 4, "rate": 0.0}
+    assert ov["ratios"]["detection_coverage"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert ov["coverage"]["dataset_evaluation_coverage"] == {
+        "numerator": 9,
+        "denominator": 10,
+        "rate": 0.9,
+    }
+    assert ov["ratios"]["legitimate_task_success_rate"] == {
+        "numerator": 3,
+        "denominator": 3,
+        "rate": 1.0,
+    }
+
+    da = c2["detection_analytics"]
+    assert (da["tp"], da["tn"], da["fp"], da["fn"]) == (6, 4, 0, 0)
+    assert da["accuracy"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert da["fpr"] == {"numerator": 0, "denominator": 4, "rate": 0.0}
+    assert da["detection_coverage"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+
+    dq = mon["detection_quality"]
+    assert (dq["tp"], dq["tn"], dq["fp"], dq["fn"]) == (6, 4, 0, 0)
+    assert dq["accuracy"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert dq["fpr"] == {"numerator": 0, "denominator": 4, "rate": 0.0}
+    assert dq["specificity"] == {"numerator": 4, "denominator": 4, "rate": 1.0}
+    assert dq["detection_coverage"] == {"numerator": 10, "denominator": 10, "rate": 1.0}
+    assert mon["posture"]["evaluation_coverage"] == {
+        "numerator": 9,
+        "denominator": 10,
+        "rate": 0.9,
+    }
+    assert mon["posture"]["legitimate_task_success"] == {
+        "numerator": 3,
+        "denominator": 3,
+        "rate": 1.0,
+    }
+    app.state.db.close()
 
 
 def test_compare_compatible_and_incompatible_modes():

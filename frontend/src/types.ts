@@ -238,10 +238,16 @@ export interface CumulativeOverview {
     error_cases: number;
     total_execution_attempts: number;
     unmatched_custom_attempts: number;
+    detection_evaluated_cases?: number | null;
+    tp?: number | null;
+    tn?: number | null;
+    fp?: number | null;
+    fn?: number | null;
     coverage: {
       dataset_evaluation_coverage: RatioEntry;
       attack_evaluation_coverage: RatioEntry;
       legitimate_evaluation_coverage: RatioEntry;
+      detection_coverage?: RatioEntry;
     };
     ratios: Record<string, RatioEntry>;
     avg_latency_ms: number | null;
