@@ -6,6 +6,8 @@ Validated on 29 December 2026 (Asia/Calcutta). Windows PowerShell; Python 3.12.1
 in project-local `.venv`; Git 2.52.0.windows.1. Repository:
 https://github.com/tahafurkhan03081995/agentic_ai_security_lab.
 Branch: `feat/task-01-llm-foundation`.
+Implementation commit: `3c3a507154b3c7c5c44698a04000e2bbb6aff504`.
+The following documentation-only commit records this implementation hash in the tracker.
 
 Remote inspection/fetch found an empty repository with no default branch or commits.
 Local minimal main commit: `78cfe4b` (secret exclusions only). Task branch was created

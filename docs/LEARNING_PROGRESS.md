@@ -12,7 +12,7 @@
 | Interview preparation | Pending learner confirmation |
 | User approval | Pending |
 | Git branch | feat/task-01-llm-foundation |
-| Commit hash | Recorded after the implementation commit below |
+| Commit hash | 3c3a507154b3c7c5c44698a04000e2bbb6aff504 (implementation) |
 | Git tag | Not created; task-01-llm-baseline awaits approval |
 | Merge status | Not merged; local main contains only initial secret exclusions |
 
