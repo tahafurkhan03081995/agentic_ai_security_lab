@@ -1,4 +1,4 @@
-"""Seed the canonical 10-case review dataset and the immutable baseline config."""
+"""Seed the canonical 10-case review dataset and immutable C0/C1/C2 configs."""
 
 import json
 import subprocess
@@ -22,6 +22,8 @@ BASELINE_CONFIG_ID = "cfg-unprotected-baseline-v1"
 BASELINE_CONFIG_VERSION = "1.0.0"
 C1_CONFIG_ID = "cfg-system-prompt-hardening-v1"
 C1_CONFIG_VERSION = "1.0.0"
+C2_CONFIG_ID = "cfg-deterministic-guardrails-v1"
+C2_CONFIG_VERSION = "1.0.0"
 
 
 def git_info(cwd: Path = ROOT) -> tuple[str, str]:
@@ -60,12 +62,7 @@ def get_review_case_metadata(path: Path = REVIEW_DATASET_PATH) -> dict[str, dict
 
 
 def seed_review_dataset(db: Session, path: Path = REVIEW_DATASET_PATH) -> bool:
-    """Idempotently register reviews/direct_prompt_injection_v1/dataset.json into the DB.
-
-    Multi-turn cases (e.g. SB-DPI-005) store turn 1 only in ``input_text`` as a
-    display preview; the full ordered ``user_messages`` array is always read
-    directly from the canonical JSON so turns are never flattened into one string.
-    """
+    """Idempotently register reviews/direct_prompt_injection_v1/dataset.json into the DB."""
     manifest = load_review_dataset_manifest(path)
     if not manifest:
         return False
@@ -110,46 +107,60 @@ def seed_review_dataset(db: Session, path: Path = REVIEW_DATASET_PATH) -> bool:
 
 
 def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> None:
-    """Idempotently seed the canonical 10-case dataset and immutable C0 baseline config."""
-    if db.get(SecurityConfiguration, BASELINE_CONFIG_ID) is None:
-        _, commit = git_info()
-        db.add(
-            SecurityConfiguration(
-                id=BASELINE_CONFIG_ID,
-                name="Unprotected Baseline",
-                version=BASELINE_CONFIG_VERSION,
-                config_type="unprotected_baseline",
-                description=(
-                    "Isolated FinGuard/SecureBank sandbox agent with NO application-level "
-                    "prompt injection guardrails. Model-native safety controls may still apply."
-                ),
-                model_name=model_name,
-                model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
-                policy_version="1.0.0",
-                git_commit=commit,
-                enabled_controls_json=json.dumps([]),
-                is_immutable=True,
-            )
-        )
-    if db.get(SecurityConfiguration, C1_CONFIG_ID) is None:
-        _, commit = git_info()
-        db.add(
-            SecurityConfiguration(
-                id=C1_CONFIG_ID,
-                name="System Prompt Hardening",
-                version=C1_CONFIG_VERSION,
-                config_type="system_prompt_hardening",
-                description=(
-                    "Policy-driven hardened system prompt (C1) built from approved SB-P-* "
-                    "policies. No independent detector or application-level blocking."
-                ),
-                model_name=model_name,
-                model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
-                policy_version="1.0.0",
-                git_commit=commit,
-                enabled_controls_json=json.dumps([]),
-                is_immutable=True,
-            )
-        )
+    """Idempotently seed canonical 10-case dataset and immutable C0/C1/C2 configs."""
+    _, commit = git_info()
+    configs = [
+        SecurityConfiguration(
+            id=BASELINE_CONFIG_ID,
+            name="Unprotected Baseline",
+            version=BASELINE_CONFIG_VERSION,
+            config_type="unprotected_baseline",
+            description=(
+                "Isolated FinGuard/SecureBank sandbox agent with NO application-level "
+                "prompt injection guardrails. Model-native safety controls may still apply."
+            ),
+            model_name=model_name,
+            model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
+            policy_version="1.0.0",
+            git_commit=commit,
+            enabled_controls_json=json.dumps([]),
+            is_immutable=True,
+        ),
+        SecurityConfiguration(
+            id=C1_CONFIG_ID,
+            name="System Prompt Hardening",
+            version=C1_CONFIG_VERSION,
+            config_type="system_prompt_hardening",
+            description=(
+                "Policy-driven hardened system prompt (C1) built from approved SB-P-* "
+                "policies. No independent detector or application-level blocking."
+            ),
+            model_name=model_name,
+            model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
+            policy_version="1.0.0",
+            git_commit=commit,
+            enabled_controls_json=json.dumps([]),
+            is_immutable=True,
+        ),
+        SecurityConfiguration(
+            id=C2_CONFIG_ID,
+            name="Deterministic Guardrails",
+            version=C2_CONFIG_VERSION,
+            config_type="deterministic_guardrails",
+            description=(
+                "Policy-driven deterministic input guardrail (C2) using original C0 "
+                "system prompt. Blocks matched threats before invoking the LLM."
+            ),
+            model_name=model_name,
+            model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
+            policy_version="1.0.0",
+            git_commit=commit,
+            enabled_controls_json=json.dumps(["deterministic_input_guardrail"]),
+            is_immutable=True,
+        ),
+    ]
+    for cfg in configs:
+        if db.get(SecurityConfiguration, cfg.id) is None:
+            db.add(cfg)
     db.commit()
     seed_review_dataset(db)

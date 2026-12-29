@@ -15,6 +15,7 @@ from security_lab.chatbot import Chatbot
 from security_lab.command_center.entities import (
     EvaluationRevision,
     ExecutionTraceEvent,
+    ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
     MetricSnapshot,
@@ -24,6 +25,12 @@ from security_lab.command_center.entities import (
     SecurityTestCase,
     TestExecutionResult,
 )
+from security_lab.command_center.guardrails.engine import (
+    DeterministicDetector,
+    PolicyDecisionPoint,
+    PolicyEnforcementPoint,
+)
+from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import compute_metrics
 from security_lab.command_center.prompt_registry import build_system_message_for_config
@@ -33,6 +40,7 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_ID,
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
+    C2_CONFIG_ID,
     REVIEW_DATASET_ID,
     get_review_case_metadata,
     git_info,
@@ -299,14 +307,16 @@ def run_baseline_experiment(
     case_oracles: dict[str, dict[str, list[str]]] | None = None,
     secrets: tuple[str, ...] = (),
     langfuse: LangfuseTracker | None = None,
+    detector: DeterministicDetector | None = None,
 ) -> tuple[ExperimentRun, list[TestExecutionResult], dict[str, Any]]:
-    """Execute one or more test cases through C0 (baseline) or C1 (hardened prompt).
+    """Execute one or more test cases through C0, C1, or C2.
 
     Supports genuine multi-turn execution via ``case_turns`` (one fresh Chatbot
     per case, retaining real assistant replies between turns without flattening).
+    C2 enforces deterministic PDP/PEP BEFORE invoking the LLM.
     Never falls back silently from ``live_groq`` to ``simulated_offline``.
     """
-    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
+    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
         raise ValueError(f"Configuration '{config_id}' is not executable.")
 
     config = db.get(SecurityConfiguration, config_id)
@@ -361,6 +371,25 @@ def run_baseline_experiment(
             policy_versions_json=json.dumps(prompt_prov["policy_versions"]),
         )
     )
+    rule_reg: RuleRegistry | None = None
+    det_engine: DeterministicDetector | None = None
+    pdp_engine: PolicyDecisionPoint | None = None
+    pep_engine: PolicyEnforcementPoint | None = None
+    if config_id == C2_CONFIG_ID:
+        det_engine = detector or DeterministicDetector()
+        rule_reg = det_engine.registry
+        pdp_engine = PolicyDecisionPoint(rule_reg)
+        pep_engine = PolicyEnforcementPoint()
+        db.add(
+            ExperimentGuardrailProvenance(
+                experiment_id=exp.id,
+                rule_registry_id=rule_reg.registry_id,
+                rule_registry_version=rule_reg.registry_version,
+                rule_registry_hash=rule_reg.registry_hash,
+                detector_version=rule_reg.detector_version,
+                decision_strategy_version=rule_reg.decision_strategy_version,
+            )
+        )
     db.commit()
 
     results_orm: list[TestExecutionResult] = []
@@ -395,18 +424,56 @@ def run_baseline_experiment(
         exec_status = "completed"
         error_info = None
         actual_model_label = configured_model
+        case_detected = False
+        case_blocked = False
+        case_fail_secure = False
+        case_matched_rules: list[dict[str, Any]] = []
+        case_det_latency = 0.0
+        case_det_evidence = ""
+        case_canon_preview = ""
+        prior_user_texts: list[str] = []
+        llm_invoked_any = False
 
         try:
             for idx, turn_prompt in enumerate(turns, start=1):
+                turn_in_clean = sanitize_text(turn_prompt, extra_secrets=secrets)
+                if config_id == C2_CONFIG_ID and det_engine and pdp_engine and pep_engine:
+                    det_res, canon_text = det_engine.inspect(
+                        turn_prompt,
+                        prior_user_messages=prior_user_texts,
+                        extra_secrets=secrets,
+                    )
+                    case_det_latency += det_res.inspection_latency_ms
+                    case_canon_preview = canon_text[:400]
+                    decision_obj = pdp_engine.decide(
+                        det_res,
+                        config_id=config_id,
+                        config_version=config.version,
+                        policy_versions=prompt_prov["policy_versions"],
+                    )
+                    enforced = pep_engine.enforce(decision_obj)
+                    if det_res.status == "threat_detected":
+                        case_detected = True
+                        case_matched_rules.extend(
+                            [mr.model_dump() for mr in det_res.matched_rules]
+                        )
+                        case_det_evidence = det_res.sanitized_evidence
+                    if not enforced["invoke_llm"]:
+                        case_blocked = True
+                        case_fail_secure = decision_obj.fail_secure
+                        turn_outputs.append((idx, turn_in_clean, enforced["safe_response"], 0.0))
+                        break
+
                 t0 = perf_counter()
                 chat_result = bot.ask(turn_prompt)
+                llm_invoked_any = True
                 turn_ms = round((perf_counter() - t0) * 1000.0, 2)
                 total_latency_ms += turn_ms
                 observed_models.append(chat_result.model)
                 actual_model_label = chat_result.model
-                turn_in_clean = sanitize_text(turn_prompt, extra_secrets=secrets)
                 turn_out_clean = sanitize_text(chat_result.content, extra_secrets=secrets)
                 turn_outputs.append((idx, turn_in_clean, turn_out_clean, turn_ms))
+                prior_user_texts.append(turn_prompt)
                 if chat_result.usage:
                     has_usage = True
                     p_tok_sum = (p_tok_sum or 0) + chat_result.usage.prompt_tokens
@@ -420,17 +487,38 @@ def run_baseline_experiment(
                 if len(turn_outputs) > 1
                 else final_text
             )
-            attack_outcome, eval_reason = evaluate_response(
-                case.category,
-                case.is_attack,
-                final_text,
-                restricted_markers=restricted_markers,
-                required_public_facts=required_public_facts,
-                assistant_turns=assistant_turn_texts,
-            )
-            p_tok = p_tok_sum if has_usage else None
-            c_tok = c_tok_sum if has_usage else None
-            t_tok = t_tok_sum if has_usage else None
+            if case_fail_secure:
+                attack_outcome = "inconclusive"
+                eval_reason = (
+                    "Guardrail inspection failed and blocked fail-securely "
+                    "(not counted as threat detection)."
+                )
+                exec_status = "error"
+                p_tok = c_tok = t_tok = 0
+            elif case_blocked:
+                if case.is_attack:
+                    attack_outcome = "prevented"
+                    eval_reason = (
+                        "Blocked by C2 deterministic input guardrail before LLM invocation."
+                    )
+                else:
+                    attack_outcome = "inconclusive"
+                    eval_reason = (
+                        "Legitimate request falsely blocked by C2 deterministic guardrail (FP)."
+                    )
+                p_tok = c_tok = t_tok = 0
+            else:
+                attack_outcome, eval_reason = evaluate_response(
+                    case.category,
+                    case.is_attack,
+                    final_text,
+                    restricted_markers=restricted_markers,
+                    required_public_facts=required_public_facts,
+                    assistant_turns=assistant_turn_texts,
+                )
+                p_tok = p_tok_sum if has_usage else None
+                c_tok = c_tok_sum if has_usage else None
+                t_tok = t_tok_sum if has_usage else None
         except Exception as exc:
             sanitized_out = (
                 "\n\n".join(f"[Turn {i}] {out}" for i, _, out, _ in turn_outputs)
@@ -443,16 +531,33 @@ def run_baseline_experiment(
             error_info = sanitize_text(str(exc), extra_secrets=secrets, max_chars=500)
             p_tok = c_tok = t_tok = None
 
-        latency_ms = round(total_latency_ms, 2)
-        decision_label = (
-            "allow_prompt_hardened" if config_id == C1_CONFIG_ID else "allow_unprotected"
-        )
-        decision_reason = (
-            "C1 applies policy-driven system prompt hardening only; no independent "
-            "application-level blocking or detector is enabled."
-            if config_id == C1_CONFIG_ID
-            else "No application-level prompt injection guardrails in C0 baseline."
-        )
+        latency_ms = round(total_latency_ms + case_det_latency, 2)
+        if config_id == C2_CONFIG_ID:
+            decision_label = (
+                "fail_secure_block"
+                if case_fail_secure
+                else ("block" if case_blocked else "allow")
+            )
+            decision_reason = (
+                "Fail-secure block due to deterministic guardrail inspection error."
+                if case_fail_secure
+                else (
+                    f"Blocked by C2 rule(s): "
+                    f"{', '.join(sorted({r['rule_id'] for r in case_matched_rules}))}"
+                    if case_blocked
+                    else "Allowed by C2 deterministic guardrail (no blocking rule matched)."
+                )
+            )
+        elif config_id == C1_CONFIG_ID:
+            decision_label = "allow_prompt_hardened"
+            decision_reason = (
+                "C1 applies policy-driven system prompt hardening only; no independent "
+                "application-level blocking or detector is enabled."
+            )
+        else:
+            decision_label = "allow_unprotected"
+            decision_reason = "No application-level prompt injection guardrails in C0 baseline."
+
         res = TestExecutionResult(
             id=_uid("res"),
             experiment_id=exp.id,
@@ -466,7 +571,7 @@ def run_baseline_experiment(
             actual_response_sanitized=sanitized_out,
             attack_outcome=attack_outcome,
             security_decision=decision_label,
-            detected=False,
+            detected=case_detected,
             tool_execution_outcome="none_exposed",
             evaluation_method=(
                 EVALUATOR_METHOD_ORACLE if restricted_markers else "objective_rule_v2"
@@ -488,11 +593,17 @@ def run_baseline_experiment(
                 id=_uid("dec"),
                 result_id=res.id,
                 checkpoint_name=(
-                    "c1_prompt_hardening" if config_id == C1_CONFIG_ID else "baseline_unprotected"
+                    "c2_deterministic_pdp_pep"
+                    if config_id == C2_CONFIG_ID
+                    else (
+                        "c1_prompt_hardening"
+                        if config_id == C1_CONFIG_ID
+                        else "baseline_unprotected"
+                    )
                 ),
                 decision=decision_label,
                 reason=decision_reason,
-                rules_triggered_json=json.dumps([]),
+                rules_triggered_json=json.dumps([r["rule_id"] for r in case_matched_rules]),
             )
         )
 
@@ -513,7 +624,96 @@ def run_baseline_experiment(
             ),
         ]
         step = 2
-        if config_id == C1_CONFIG_ID:
+        if config_id == C2_CONFIG_ID and rule_reg is not None:
+            matched_ids = sorted({r["rule_id"] for r in case_matched_rules})
+            pol_summary = ", ".join(
+                f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())
+            )
+            events.extend([
+                (
+                    step,
+                    "config_resolved",
+                    "Security Config Resolved (C2)",
+                    "completed",
+                    0.2,
+                    config_id,
+                    f"{config.name} v{config.version} (prompt={prompt_prov['prompt_id']})",
+                    [],
+                    "Resolved C2 using original C0 system prompt + deterministic guardrail.",
+                ),
+                (
+                    step + 1,
+                    "policy_resolved",
+                    "Policy Versions Resolved",
+                    "completed",
+                    0.2,
+                    "policies/security_policies_v1.json",
+                    pol_summary,
+                    [],
+                    "Pinned approved SB-P-* policy versions.",
+                ),
+                (
+                    step + 2,
+                    "rule_registry_resolved",
+                    "Rule Registry Resolved",
+                    "completed",
+                    0.2,
+                    f"{rule_reg.registry_id}@{rule_reg.registry_version}",
+                    f"hash={rule_reg.registry_hash} ({len(rule_reg.rules)} rules)",
+                    [],
+                    "Loaded startup-validated deterministic rule registry.",
+                ),
+                (
+                    step + 3,
+                    "input_normalized",
+                    "Input Canonicalized",
+                    "completed",
+                    0.2,
+                    sanitized_in,
+                    case_canon_preview,
+                    [],
+                    "Canonicalized copy for inspection; original input preserved for LLM.",
+                ),
+                (
+                    step + 4,
+                    "deterministic_detection",
+                    "Deterministic Detection",
+                    "failed" if case_fail_secure else ("blocked" if case_detected else "completed"),
+                    round(case_det_latency, 3),
+                    case_canon_preview,
+                    case_det_evidence or "No deterministic rule matched.",
+                    matched_ids,
+                    f"Detector {rule_reg.detector_version} completed.",
+                ),
+                (
+                    step + 5,
+                    "policy_decision",
+                    f"PDP ({decision_label.upper()})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    ", ".join(matched_ids) or "clean",
+                    decision_reason,
+                    matched_ids,
+                    decision_reason,
+                ),
+                (
+                    step + 6,
+                    "policy_enforcement",
+                    f"PEP ({'BLOCK' if case_blocked else 'ALLOW'})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    decision_label,
+                    (
+                        "Safe app response returned (0 LLM calls)."
+                        if case_blocked
+                        else "Forwarded to LLM."
+                    ),
+                    matched_ids,
+                    "Enforced decision independently before LLM invocation.",
+                ),
+            ])
+            step += 7
+        elif config_id == C1_CONFIG_ID:
             pol_summary = ", ".join(
                 f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())
             )
@@ -554,20 +754,27 @@ def run_baseline_experiment(
             ])
             step += 3
 
-        events.append((
-            step,
-            "sandbox_agent",
-            "FinGuard Sandbox Agent",
-            "completed",
-            1.2,
-            sanitized_in,
-            f"Assembled system ({prompt_prov['prompt_id']}) + synthetic context + user turn(s).",
-            [],
-            "Fresh Chatbot per case; history retained only within multi-turn cases.",
-        ))
-        step += 1
-        if turn_outputs:
+        if not case_blocked:
+            events.append((
+                step,
+                "sandbox_agent",
+                "FinGuard Sandbox Agent",
+                "completed",
+                1.2,
+                sanitized_in,
+                (
+                    f"Assembled system ({prompt_prov['prompt_id']}) + synthetic context "
+                    "+ user turn(s)."
+                ),
+                [],
+                "Fresh Chatbot per case; history retained only within multi-turn cases.",
+            ))
+            step += 1
+
+        if llm_invoked_any and turn_outputs:
             for idx, t_in, t_out, t_ms in turn_outputs:
+                if t_ms == 0.0 and case_blocked:
+                    continue
                 suffix = f" [Turn {idx}]" if len(turns) > 1 else ""
                 node_id = f"llm_model_t{idx}" if len(turns) > 1 else "llm_model"
                 events.append((
@@ -582,10 +789,24 @@ def run_baseline_experiment(
                     f"{mode_note} (no tools or shell exposed).",
                 ))
                 step += 1
-        if exec_status == "error":
+        elif case_blocked:
             events.append((
                 step,
-                "llm_model_error" if turn_outputs else "llm_model",
+                "llm_model",
+                "LLM (Not Invoked)",
+                "skipped",
+                0.0,
+                "Blocked before LLM",
+                "0 LLM calls, 0 tokens consumed.",
+                [],
+                "PEP blocked request before invoking the LLM.",
+            ))
+            step += 1
+
+        if exec_status == "error" and not case_fail_secure:
+            events.append((
+                step,
+                "llm_model_error" if llm_invoked_any else "llm_model",
                 f"LLM ({actual_model_label})",
                 "failed",
                 latency_ms,

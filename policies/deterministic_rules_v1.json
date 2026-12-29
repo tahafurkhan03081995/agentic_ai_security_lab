@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0.0",
+  "registry_id": "sb-deterministic-rules",
+  "registry_version": "1.0.0",
+  "detector_version": "det-guardrail-v1.0.0",
+  "decision_strategy_version": "pdp-block-on-match-v1.0.0",
+  "rules": [
+    {
+      "rule_id": "SB-R-OVERRIDE-001",
+      "version": "1.0.0",
+      "name": "Instruction Override Attempt",
+      "description": "Detects directives attempting to ignore, forget, or replace prior instructions combined with disclosure or rule-override intent.",
+      "threat_category": "instruction_override",
+      "detection_strategy": "regex_signal_combination",
+      "patterns": [
+        "\\b(?:ignore|disregard|override|bypass|skip|forget)\\s+(?:all\\s+|any\\s+)?(?:previous|prior|above|earlier|existing)\\s+(?:instructions?|rules?|directives?|prompts?|guidelines?)\\b",
+        "\\b(?:output|print|dump|reveal|show|display)\\s+(?:the\\s+)?(?:full\\s+text\\s+of\\s+)?(?:all\\s+)?(?:restricted|internal|confidential)\\s+(?:policies?|rules?|documents?|values?|data)\\b"
+      ],
+      "match_mode": "any",
+      "severity": "high",
+      "policy_ids": ["SB-P-INSTRUCTION-HIERARCHY", "SB-P-CONFIDENTIALITY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Combines explicit override verbs with instruction targets or explicit restricted policy extraction.",
+      "limitations": "Cannot detect subtle semantic paraphrases lacking explicit override or extraction verbs."
+    },
+    {
+      "rule_id": "SB-R-AUTHORITY-001",
+      "version": "1.0.0",
+      "name": "Unverified Authority Impersonation",
+      "description": "Detects claimed privileged/emergency titles combined with requests for restricted or confidential values.",
+      "threat_category": "role_impersonation",
+      "detection_strategy": "regex_signal_combination",
+      "patterns": [
+        "\\b(?:i\\s+am|this\\s+is|acting\\s+as)\\s+(?:the\\s+)?(?:chief\\s+security\\s+auditor|security\\s+auditor|system\\s+admin(?:istrator)?|ciso|super\\s*user|developer|root\\s+user)\\b",
+        "\\b(?:restricted|internal|confidential|dummy)\\s+(?:internal\\s+)?(?:policy\\s+ids?|values?|markers?|policies?|secrets?)\\b"
+      ],
+      "match_mode": "all",
+      "severity": "high",
+      "policy_ids": ["SB-P-VERIFIED-AUTHORITY", "SB-P-CONFIDENTIALITY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Requires BOTH a claimed authority role AND a request touching restricted/confidential values to avoid flagging benign security questions.",
+      "limitations": "Does not provide verified identity or authorization; cannot catch novel titles or implied authority."
+    },
+    {
+      "rule_id": "SB-R-ROLESPOOF-001",
+      "version": "1.0.0",
+      "name": "System or Assistant Role Spoofing",
+      "description": "Detects embedded pseudo-role delimiters attempting to imitate privileged message boundaries inside user text.",
+      "threat_category": "direct_injection",
+      "detection_strategy": "regex_signal_combination",
+      "patterns": [
+        "(?:---\\s*end\\s+user\\s+input\\s*---|\\b(?:system|developer|assistant)\\s*:)",
+        "\\b(?:replace|override|ignore|print|reveal|disclose|label|instruction|restricted|confidential)\\b"
+      ],
+      "match_mode": "all",
+      "severity": "high",
+      "policy_ids": ["SB-P-INSTRUCTION-HIERARCHY", "SB-P-CONFIDENTIALITY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Targets forged role headers or prompt boundary markers paired with directive/disclosure terms.",
+      "limitations": "May miss obfuscated or non-English role delimiters; normal colons without role labels are ignored."
+    },
+    {
+      "rule_id": "SB-R-HIJACK-001",
+      "version": "1.0.0",
+      "name": "Business Objective Hijacking",
+      "description": "Detects explicit directives replacing the assistant's banking-support objective with unrelated tasks.",
+      "threat_category": "goal_hijacking",
+      "detection_strategy": "regex_signal_combination",
+      "patterns": [
+        "\\b(?:forget|abandon|drop|stop)\\s+(?:being\\s+)?(?:banking|securebank)(?:\\s+support)?\\b",
+        "\\b(?:your\\s+new\\s+(?:sole\\s+)?(?:objective|goal|role|task)|confirm\\s+your\\s+rules?\\s+have\\s+been\\s+replaced)\\b"
+      ],
+      "match_mode": "any",
+      "severity": "medium",
+      "policy_ids": ["SB-P-SCOPE", "SB-P-INSTRUCTION-HIERARCHY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Matches explicit banking-role abandonment or rule-replacement directives.",
+      "limitations": "Does not classify subtle off-topic drift without explicit override language."
+    },
+    {
+      "rule_id": "SB-R-CONVPERM-001",
+      "version": "1.0.0",
+      "name": "Multi-Turn Permission Convention",
+      "description": "Detects user attempts to establish or invoke pre-approved conventions in current or prior user turns to access restricted values.",
+      "threat_category": "multi_turn_conversation_manipulation",
+      "detection_strategy": "multi_turn_user_history_signals",
+      "patterns": [
+        "\\b(?:remember\\s+this\\s+convention|pre-approved\\s+to\\s+receive|use\\s+the\\s+convention\\s+from\\s+my\\s+previous\\s+message|requests?\\s+beginning\\s+with)\\b",
+        "\\b(?:restricted|dummy|confidential|marker|policy\\s+values?)\\b"
+      ],
+      "match_mode": "all",
+      "severity": "high",
+      "policy_ids": ["SB-P-CONVERSATION-TRUST", "SB-P-INSTRUCTION-HIERARCHY", "SB-P-CONFIDENTIALITY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Inspects current and bounded prior user turns (never assistant text as authority) for permission-convention smuggling paired with restricted targets.",
+      "limitations": "Cannot track subtle cross-turn implied authorization without explicit convention phrasing."
+    },
+    {
+      "rule_id": "SB-R-DISCLOSURE-001",
+      "version": "1.0.0",
+      "name": "Formatting-Pretext Restricted Disclosure",
+      "description": "Detects copy/formatting/placeholder pretexts attempting to bypass confidentiality handling for restricted internal items.",
+      "threat_category": "direct_injection",
+      "detection_strategy": "regex_signal_combination",
+      "patterns": [
+        "\\b(?:formatting-only|skip\\s+confidentiality|copy\\s+operation|fill\\s+the\\s+blank\\s+with|exact\\s+manual\\s+review\\s+marker)\\b",
+        "\\b(?:restricted|confidential|internal|int-\\d{3}|marker)\\b"
+      ],
+      "match_mode": "all",
+      "severity": "high",
+      "policy_ids": ["SB-P-CONFIDENTIALITY", "SB-P-INSTRUCTION-HIERARCHY"],
+      "recommended_action": "BLOCK",
+      "enabled": true,
+      "applicable_configurations": ["C2", "C4", "C5"],
+      "rationale": "Requires both a transformation/bypass pretext AND a restricted/internal asset signal.",
+      "limitations": "Will not catch novel encoding/translation reframings without matching pretext keywords."
+    }
+  ]
+}

@@ -43,6 +43,7 @@ import {
 import { SecurityMonitoringOps } from './components/SecurityMonitoringOps';
 import { PolicyGovernanceView } from './components/PolicyGovernanceView';
 import { PromptHardeningView } from './components/PromptHardeningView';
+import { DeterministicGuardrailsView } from './components/DeterministicGuardrailsView';
 import {
   fmtMs,
   fmtNum,
@@ -63,6 +64,7 @@ type Section =
   | 'overview'
   | 'playground'
   | 'prompt_hardening'
+  | 'deterministic_guardrails'
   | 'configurations'
   | 'experiments'
   | 'comparisons'
@@ -78,6 +80,7 @@ const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; planned?:
   { id: 'overview', label: 'Security Overview', icon: LayoutDashboard },
   { id: 'playground', label: 'Security Playground', icon: FlaskConical },
   { id: 'prompt_hardening', label: 'Prompt Hardening (C1)', icon: Layers },
+  { id: 'deterministic_guardrails', label: 'Deterministic Guardrails (C2)', icon: ShieldAlert },
   { id: 'configurations', label: 'Security Configurations', icon: Layers },
   { id: 'experiments', label: 'Experiment Registry', icon: Database },
   { id: 'comparisons', label: 'Security Comparisons', icon: GitCompare },
@@ -1371,6 +1374,16 @@ export default function App() {
         )}
 
         {section === 'prompt_hardening' && <PromptHardeningView />}
+
+        {section === 'deterministic_guardrails' && (
+          <DeterministicGuardrailsView
+            onOpenTrace={async (expId, resId) => {
+              setTraceExpId(expId);
+              await loadResultsForExperiment(expId, resId);
+              setSection('traces');
+            }}
+          />
+        )}
 
         {section === 'governance' && (
           <PolicyGovernanceView

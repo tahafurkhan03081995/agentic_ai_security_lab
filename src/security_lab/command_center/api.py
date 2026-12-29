@@ -18,6 +18,7 @@ from security_lab.command_center.db import Database
 from security_lab.command_center.entities import (
     EvaluationRevision,
     ExecutionTraceEvent,
+    ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
     MetricSnapshot,
@@ -29,8 +30,10 @@ from security_lab.command_center.entities import (
 )
 from security_lab.command_center.governance import (
     build_c0_vs_c1_comparison,
+    build_c2_overview,
     build_policy_governance_summary,
 )
+from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
@@ -46,6 +49,7 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_ID,
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
+    C2_CONFIG_ID,
     REVIEW_DATASET_ID,
     get_review_case_metadata,
     git_info,
@@ -288,6 +292,19 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
     @app.get("/api/prompts")
     def list_prompts() -> list[dict[str, Any]]:
         return get_prompt_registry_entries()
+
+    @app.get("/api/rules")
+    def list_rules() -> dict[str, Any]:
+        reg = RuleRegistry()
+        return {**reg.metadata(), "rules": reg.list_rules()}
+
+    @app.get("/api/c2/overview")
+    def c2_overview(
+        db: DbSession,
+        dataset_id: str = REVIEW_DATASET_ID,
+        execution_mode: ExecutionMode = "live_groq",
+    ) -> dict[str, Any]:
+        return build_c2_overview(db, dataset_id=dataset_id, execution_mode=execution_mode)
 
     @app.get("/api/c1/overview")
     def c1_overview(
@@ -622,12 +639,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: '{BASELINE_CONFIG_ID}' (C0), '{C1_CONFIG_ID}' (C1)."
+                    f"Executable configs: C0, C1, C2."
                 ),
             )
         target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
@@ -729,12 +746,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/batch")
     def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: '{BASELINE_CONFIG_ID}' (C0), '{C1_CONFIG_ID}' (C1)."
+                    f"Executable configs: C0, C1, C2."
                 ),
             )
         if req.execution_mode == "live_groq" and not req.confirm_live:
@@ -819,6 +836,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id)
         ).scalars().all()
         prov = db.get(ExperimentPromptProvenance, exp_id)
+        g_prov = db.get(ExperimentGuardrailProvenance, exp_id)
         secrets = _configured_secrets()
         return {
             "experiment": _serialize_exp(exp, _latest_metrics(db, exp)),
@@ -830,6 +848,17 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                     "policy_versions": json.loads(prov.policy_versions_json or "{}"),
                 }
                 if prov
+                else None
+            ),
+            "guardrail_provenance": (
+                {
+                    "rule_registry_id": g_prov.rule_registry_id,
+                    "rule_registry_version": g_prov.rule_registry_version,
+                    "rule_registry_hash": g_prov.rule_registry_hash,
+                    "detector_version": g_prov.detector_version,
+                    "decision_strategy_version": g_prov.decision_strategy_version,
+                }
+                if g_prov
                 else None
             ),
             "results": [

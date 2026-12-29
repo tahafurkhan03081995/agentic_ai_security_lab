@@ -93,19 +93,20 @@ def test_c1_execution_traces_governance_and_comparison(tmp_path: Path):
     app = create_app(database_url=db_url)
     client = TestClient(app)
 
-    # C0 and C1 executable; C2-C5 strictly rejected.
+    # C0, C1, and C2 executable; C3-C5 strictly rejected.
     tax = client.get("/api/taxonomy").json()
     profiles = {p["profile_code"]: p for p in tax["protection_profiles"]}
     assert profiles["C0"]["executable"] is True
     assert profiles["C1"]["executable"] is True
-    assert all(profiles[k]["executable"] is False for k in ("C2", "C3", "C4", "C5"))
+    assert profiles["C2"]["executable"] is True
+    assert all(profiles[k]["executable"] is False for k in ("C3", "C4", "C5"))
 
     blocked = client.post(
         "/api/playground/run",
         json={
             "dataset_id": "ds-securebank-direct-pi-review-v1",
             "test_case_id": "SB-DPI-001",
-            "config_id": "cfg-deterministic-guardrails-planned",
+            "config_id": "cfg-semantic-guardrails-planned",
             "execution_mode": "simulated_offline",
         },
     )

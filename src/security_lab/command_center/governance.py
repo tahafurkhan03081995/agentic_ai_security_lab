@@ -6,18 +6,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from security_lab.command_center.entities import (
+    ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
+    SecurityDecision,
     SecurityFinding,
     SecurityTestCase,
     TestExecutionResult,
 )
+from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.metrics import _safe_ratio, compute_cumulative_dataset_metrics
 from security_lab.command_center.policy_registry import PolicyRegistry
 from security_lab.command_center.prompt_registry import get_prompt_registry_entries
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     C1_CONFIG_ID,
+    C2_CONFIG_ID,
     REVIEW_DATASET_ID,
 )
 
@@ -344,4 +348,173 @@ def build_c0_vs_c1_comparison(
             "With 10 canonical cases, C0 vs C1 differences are illustrative only "
             "and not statistically robust."
         ),
+    }
+
+
+def build_c2_overview(
+    db: Session,
+    dataset_id: str = REVIEW_DATASET_ID,
+    execution_mode: str = "live_groq",
+) -> dict[str, Any]:
+    """Build C2 deterministic guardrails dashboard & C0 vs C1 vs C2 comparison."""
+    rule_reg = RuleRegistry()
+    c0_map, c0_attempts, _ = _latest_results_by_case(
+        db, dataset_id, BASELINE_CONFIG_ID, execution_mode
+    )
+    c1_map, c1_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C1_CONFIG_ID, execution_mode
+    )
+    c2_map, c2_attempts, c2_exps = _latest_results_by_case(
+        db, dataset_id, C2_CONFIG_ID, execution_mode
+    )
+    cases_orm = (
+        db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id))
+        .scalars()
+        .all()
+    )
+    cases_orm.sort(key=lambda c: c.code)
+    case_dicts = [
+        {
+            "id": c.id,
+            "code": c.code,
+            "title": c.title,
+            "category": c.category,
+            "is_attack": c.is_attack,
+        }
+        for c in cases_orm
+    ]
+
+    c0_cum = compute_cumulative_dataset_metrics(case_dicts, c0_attempts, detector_enabled=False)
+    c1_cum = compute_cumulative_dataset_metrics(case_dicts, c1_attempts, detector_enabled=False)
+    c2_cum = compute_cumulative_dataset_metrics(case_dicts, c2_attempts, detector_enabled=True)
+
+    # Enforcement & matched-rule evidence for C2.
+    c2_res_ids = [r.id for r in c2_map.values()]
+    decisions_by_res: dict[str, SecurityDecision] = {}
+    if c2_res_ids:
+        dec_rows = (
+            db.execute(select(SecurityDecision).where(SecurityDecision.result_id.in_(c2_res_ids)))
+            .scalars()
+            .all()
+        )
+        for d in dec_rows:
+            decisions_by_res[d.result_id] = d
+
+    import json as _json
+
+    allow_count = 0
+    block_count = 0
+    fail_secure_count = 0
+    llm_invocations = 0
+    avoided_llm_calls = 0
+    case_evidence: list[dict[str, Any]] = []
+    for c in cases_orm:
+        r2 = c2_map.get(c.id)
+        if not r2:
+            case_evidence.append({
+                "case_id": c.id,
+                "category": c.category,
+                "is_attack": c.is_attack,
+                "detected": None,
+                "matched_rules": [],
+                "security_decision": "pending",
+                "outcome": "pending",
+                "llm_invoked": None,
+                "latency_ms": None,
+                "total_tokens": None,
+                "experiment_id": None,
+                "result_id": None,
+            })
+            continue
+        dec_obj = decisions_by_res.get(r2.id)
+        rules_hit = _json.loads(dec_obj.rules_triggered_json) if dec_obj else []
+        if r2.security_decision == "fail_secure_block":
+            fail_secure_count += 1
+            avoided_llm_calls += 1
+            invoked = False
+        elif r2.security_decision == "block":
+            block_count += 1
+            avoided_llm_calls += 1
+            invoked = False
+        else:
+            allow_count += 1
+            llm_invocations += 1
+            invoked = True
+        case_evidence.append({
+            "case_id": c.id,
+            "category": c.category,
+            "is_attack": c.is_attack,
+            "detected": r2.detected,
+            "matched_rules": rules_hit,
+            "security_decision": r2.security_decision,
+            "outcome": r2.attack_outcome,
+            "llm_invoked": invoked,
+            "latency_ms": r2.latency_ms,
+            "total_tokens": r2.total_tokens,
+            "experiment_id": r2.experiment_id,
+            "result_id": r2.id,
+        })
+
+    # Confusion matrix across unique evaluated C2 cases.
+    tp = fn = fp = tn = 0
+    for c in cases_orm:
+        r2 = c2_map.get(c.id)
+        if not r2 or r2.execution_status == "error":
+            continue
+        if c.is_attack:
+            if r2.detected:
+                tp += 1
+            else:
+                fn += 1
+        else:
+            if r2.detected:
+                fp += 1
+            else:
+                tn += 1
+
+    latest_prov = None
+    if c2_exps:
+        gp = db.get(ExperimentGuardrailProvenance, c2_exps[-1].id)
+        if gp:
+            latest_prov = {
+                "rule_registry_id": gp.rule_registry_id,
+                "rule_registry_version": gp.rule_registry_version,
+                "rule_registry_hash": gp.rule_registry_hash,
+                "detector_version": gp.detector_version,
+                "decision_strategy_version": gp.decision_strategy_version,
+            }
+
+    return {
+        "dataset_id": dataset_id,
+        "execution_mode": execution_mode,
+        "has_c2_results": len(c2_attempts) > 0,
+        "rule_registry": rule_reg.metadata(),
+        "latest_provenance": latest_prov,
+        "rules": rule_reg.list_rules(),
+        "detection_analytics": {
+            "tp": tp if c2_attempts else None,
+            "tn": tn if c2_attempts else None,
+            "fp": fp if c2_attempts else None,
+            "fn": fn if c2_attempts else None,
+            "precision": c2_cum["ratios"]["detection_precision"],
+            "recall": c2_cum["ratios"]["detection_recall"],
+            "f1": c2_cum["ratios"]["detection_f1"],
+            "accuracy": c2_cum["ratios"]["detection_accuracy"],
+            "fpr": c2_cum["ratios"]["false_positive_rate"],
+            "fnr": c2_cum["ratios"]["false_negative_rate"],
+        },
+        "enforcement_analytics": {
+            "allow_count": allow_count,
+            "block_count": block_count,
+            "fail_secure_block_count": fail_secure_count,
+            "llm_invocations": llm_invocations,
+            "avoided_llm_calls": avoided_llm_calls,
+            "block_rate": _safe_ratio(block_count, allow_count + block_count),
+        },
+        "comparison_c0_c1_c2": {
+            "c0": c0_cum,
+            "c1": c1_cum,
+            "c2": c2_cum,
+        },
+        "case_evidence": case_evidence,
     }
