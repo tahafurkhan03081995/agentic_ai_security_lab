@@ -18,6 +18,7 @@ from security_lab.command_center.db import Database
 from security_lab.command_center.entities import (
     EvaluationRevision,
     ExecutionTraceEvent,
+    ExperimentPromptProvenance,
     ExperimentRun,
     MetricSnapshot,
     SecurityConfiguration,
@@ -26,6 +27,10 @@ from security_lab.command_center.entities import (
     SecurityTestCase,
     TestExecutionResult,
 )
+from security_lab.command_center.governance import (
+    build_c0_vs_c1_comparison,
+    build_policy_governance_summary,
+)
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
@@ -33,12 +38,14 @@ from security_lab.command_center.metrics import (
     normalize_metrics_for_config,
 )
 from security_lab.command_center.monitoring import build_monitoring_ops
+from security_lab.command_center.prompt_registry import get_prompt_registry_entries
 from security_lab.command_center.sandbox import run_baseline_experiment
 from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     BASELINE_DATASET_ID,
     BASELINE_DATASET_VERSION,
+    C1_CONFIG_ID,
     REVIEW_DATASET_ID,
     get_review_case_metadata,
     git_info,
@@ -250,6 +257,59 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 "note": "No duplicate evaluation SDK implemented in this refinement.",
             },
         }
+
+    @app.get("/api/policies")
+    def list_policies(
+        db: DbSession,
+        config_id: str = BASELINE_CONFIG_ID,
+        execution_mode: ExecutionMode = "live_groq",
+        dataset_id: str = REVIEW_DATASET_ID,
+    ) -> dict[str, Any]:
+        return build_policy_governance_summary(
+            db, config_id=config_id, execution_mode=execution_mode, dataset_id=dataset_id
+        )
+
+    @app.get("/api/policies/{policy_id}")
+    def get_policy_detail(
+        policy_id: str,
+        db: DbSession,
+        config_id: str = BASELINE_CONFIG_ID,
+        execution_mode: ExecutionMode = "live_groq",
+        dataset_id: str = REVIEW_DATASET_ID,
+    ) -> dict[str, Any]:
+        summary = build_policy_governance_summary(
+            db, config_id=config_id, execution_mode=execution_mode, dataset_id=dataset_id
+        )
+        for pol in summary["policies"]:
+            if pol["policy_id"] == policy_id:
+                return pol
+        raise HTTPException(status_code=404, detail=f"Policy '{policy_id}' not found.")
+
+    @app.get("/api/prompts")
+    def list_prompts() -> list[dict[str, Any]]:
+        return get_prompt_registry_entries()
+
+    @app.get("/api/c1/overview")
+    def c1_overview(
+        db: DbSession,
+        dataset_id: str = REVIEW_DATASET_ID,
+        execution_mode: ExecutionMode = "live_groq",
+        model_id: str | None = None,
+    ) -> dict[str, Any]:
+        return build_c0_vs_c1_comparison(
+            db, dataset_id=dataset_id, execution_mode=execution_mode, model_id=model_id
+        )
+
+    @app.post("/api/compare/c0-c1")
+    def compare_c0_c1(
+        db: DbSession,
+        dataset_id: str = REVIEW_DATASET_ID,
+        execution_mode: ExecutionMode = "live_groq",
+        model_id: str | None = None,
+    ) -> dict[str, Any]:
+        return build_c0_vs_c1_comparison(
+            db, dataset_id=dataset_id, execution_mode=execution_mode, model_id=model_id
+        )
 
     @app.get("/api/overview")
     def overview(
@@ -562,12 +622,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id != BASELINE_CONFIG_ID:
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Only '{BASELINE_CONFIG_ID}' (C0) is executable."
+                    f"Executable configs: '{BASELINE_CONFIG_ID}' (C0), '{C1_CONFIG_ID}' (C1)."
                 ),
             )
         target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
@@ -630,6 +690,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 name=req.experiment_name,
                 dataset_id=target_dataset_id,
                 dataset_version=ds_version,
+                config_id=req.config_id,
                 execution_mode=req.execution_mode,
                 llm_client=live_client,
                 model_params=model_params,
@@ -668,12 +729,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/batch")
     def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id != BASELINE_CONFIG_ID:
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Only '{BASELINE_CONFIG_ID}' (C0) is executable."
+                    f"Executable configs: '{BASELINE_CONFIG_ID}' (C0), '{C1_CONFIG_ID}' (C1)."
                 ),
             )
         if req.execution_mode == "live_groq" and not req.confirm_live:
@@ -705,6 +766,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 name=req.experiment_name,
                 dataset_id=req.dataset_id,
                 dataset_version=ds_version,
+                config_id=req.config_id,
                 execution_mode=req.execution_mode,
                 llm_client=live_client,
                 model_params=model_params,
@@ -756,9 +818,20 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         revisions = db.execute(
             select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id)
         ).scalars().all()
+        prov = db.get(ExperimentPromptProvenance, exp_id)
         secrets = _configured_secrets()
         return {
             "experiment": _serialize_exp(exp, _latest_metrics(db, exp)),
+            "prompt_provenance": (
+                {
+                    "prompt_id": prov.prompt_id,
+                    "prompt_version": prov.prompt_version,
+                    "prompt_hash": prov.prompt_hash,
+                    "policy_versions": json.loads(prov.policy_versions_json or "{}"),
+                }
+                if prov
+                else None
+            ),
             "results": [
                 {
                     "id": r.id,

@@ -41,6 +41,8 @@ import {
   type DetailedFormulaRow,
 } from './components/SecurityAnalytics';
 import { SecurityMonitoringOps } from './components/SecurityMonitoringOps';
+import { PolicyGovernanceView } from './components/PolicyGovernanceView';
+import { PromptHardeningView } from './components/PromptHardeningView';
 import {
   fmtMs,
   fmtNum,
@@ -60,6 +62,7 @@ import {
 type Section =
   | 'overview'
   | 'playground'
+  | 'prompt_hardening'
   | 'configurations'
   | 'experiments'
   | 'comparisons'
@@ -74,6 +77,7 @@ type Section =
 const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; planned?: boolean }[] = [
   { id: 'overview', label: 'Security Overview', icon: LayoutDashboard },
   { id: 'playground', label: 'Security Playground', icon: FlaskConical },
+  { id: 'prompt_hardening', label: 'Prompt Hardening (C1)', icon: Layers },
   { id: 'configurations', label: 'Security Configurations', icon: Layers },
   { id: 'experiments', label: 'Experiment Registry', icon: Database },
   { id: 'comparisons', label: 'Security Comparisons', icon: GitCompare },
@@ -81,7 +85,7 @@ const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; planned?:
   { id: 'traces', label: 'Execution Traces', icon: Workflow },
   { id: 'findings', label: 'Security Findings', icon: ShieldAlert },
   { id: 'datasets', label: 'Test Dataset Registry', icon: Database },
-  { id: 'governance', label: 'AI Governance', icon: Scale, planned: true },
+  { id: 'governance', label: 'AI Governance', icon: Scale },
   { id: 'redteam', label: 'Red Teaming', icon: Crosshair, planned: true },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -1366,31 +1370,16 @@ export default function App() {
           </div>
         )}
 
+        {section === 'prompt_hardening' && <PromptHardeningView />}
+
         {section === 'governance' && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
-              <strong>Planned Module — Not Yet Implemented.</strong> No compliance certification,
-              audit readiness, or completed governance assessment is claimed.
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-              {[
-                { title: 'AI System & Asset Inventory', desc: 'SecureBank synthetic banking assistant, datasets, prompts, models, and configs.' },
-                { title: 'Risk Register & Threat Model', desc: 'Likelihood/impact scoring, risk ownership, and residual risk tracking.' },
-                { title: 'Policy & Control Catalog', desc: 'Maps SecureBank policies to C0–C5 technical and procedural controls.' },
-                { title: 'OWASP GenAI & MITRE ATLAS', desc: 'Verified framework IDs linked directly from datasets and findings.' },
-                { title: 'NIST AI RMF', desc: 'Future Govern, Map, Measure, and Manage evidence traceability.' },
-                { title: 'ISO/IEC 42001', desc: 'Future AI management system documentation and audit evidence links.' },
-              ].map((card) => (
-                <div key={card.title} className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-semibold text-slate-100">{card.title}</h3>
-                    <Badge label="PLANNED" tone="slate" />
-                  </div>
-                  <p className="text-slate-400">{card.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
+          <PolicyGovernanceView
+            onOpenTrace={async (expId, resId) => {
+              setTraceExpId(expId);
+              await loadResultsForExperiment(expId, resId);
+              setSection('traces');
+            }}
+          />
         )}
 
         {section === 'redteam' && (

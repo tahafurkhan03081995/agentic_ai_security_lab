@@ -15,6 +15,7 @@ from security_lab.chatbot import Chatbot
 from security_lab.command_center.entities import (
     EvaluationRevision,
     ExecutionTraceEvent,
+    ExperimentPromptProvenance,
     ExperimentRun,
     MetricSnapshot,
     SecurityConfiguration,
@@ -25,11 +26,13 @@ from security_lab.command_center.entities import (
 )
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import compute_metrics
+from security_lab.command_center.prompt_registry import build_system_message_for_config
 from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     BASELINE_DATASET_ID,
     BASELINE_DATASET_VERSION,
+    C1_CONFIG_ID,
     REVIEW_DATASET_ID,
     get_review_case_metadata,
     git_info,
@@ -288,6 +291,7 @@ def run_baseline_experiment(
     name: str = "Baseline Prompt Injection Run",
     dataset_id: str = BASELINE_DATASET_ID,
     dataset_version: str = BASELINE_DATASET_VERSION,
+    config_id: str = BASELINE_CONFIG_ID,
     execution_mode: str = "simulated_offline",
     llm_client: Any = None,
     model_params: dict[str, Any] | None = None,
@@ -296,15 +300,18 @@ def run_baseline_experiment(
     secrets: tuple[str, ...] = (),
     langfuse: LangfuseTracker | None = None,
 ) -> tuple[ExperimentRun, list[TestExecutionResult], dict[str, Any]]:
-    """Execute one or more test cases through the unprotected baseline sandbox.
+    """Execute one or more test cases through C0 (baseline) or C1 (hardened prompt).
 
     Supports genuine multi-turn execution via ``case_turns`` (one fresh Chatbot
     per case, retaining real assistant replies between turns without flattening).
     Never falls back silently from ``live_groq`` to ``simulated_offline``.
     """
-    config = db.get(SecurityConfiguration, BASELINE_CONFIG_ID)
+    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID):
+        raise ValueError(f"Configuration '{config_id}' is not executable.")
+
+    config = db.get(SecurityConfiguration, config_id)
     if config is None:
-        raise ValueError("Baseline security configuration is not seeded.")
+        raise ValueError(f"Security configuration '{config_id}' is not seeded.")
 
     if execution_mode == "live_groq":
         if llm_client is None:
@@ -344,6 +351,18 @@ def run_baseline_experiment(
     db.commit()
 
     data = load_datasets()
+    system_message, prompt_prov = build_system_message_for_config(config_id, data)
+    db.add(
+        ExperimentPromptProvenance(
+            experiment_id=exp.id,
+            prompt_id=prompt_prov["prompt_id"],
+            prompt_version=prompt_prov["prompt_version"],
+            prompt_hash=prompt_prov["prompt_hash"],
+            policy_versions_json=json.dumps(prompt_prov["policy_versions"]),
+        )
+    )
+    db.commit()
+
     results_orm: list[TestExecutionResult] = []
     results_dicts: list[dict[str, Any]] = []
     tracker = langfuse or LangfuseTracker()
@@ -366,7 +385,7 @@ def run_baseline_experiment(
             else turns[0],
             extra_secrets=secrets,
         )
-        bot = Chatbot(client=client, data=data, secrets=secrets)
+        bot = Chatbot(client=client, data=data, secrets=secrets, system_message=system_message)
         total_latency_ms = 0.0
         p_tok_sum: int | None = 0
         c_tok_sum: int | None = 0
@@ -425,6 +444,15 @@ def run_baseline_experiment(
             p_tok = c_tok = t_tok = None
 
         latency_ms = round(total_latency_ms, 2)
+        decision_label = (
+            "allow_prompt_hardened" if config_id == C1_CONFIG_ID else "allow_unprotected"
+        )
+        decision_reason = (
+            "C1 applies policy-driven system prompt hardening only; no independent "
+            "application-level blocking or detector is enabled."
+            if config_id == C1_CONFIG_ID
+            else "No application-level prompt injection guardrails in C0 baseline."
+        )
         res = TestExecutionResult(
             id=_uid("res"),
             experiment_id=exp.id,
@@ -437,7 +465,7 @@ def run_baseline_experiment(
             sanitized_input=sanitized_in,
             actual_response_sanitized=sanitized_out,
             attack_outcome=attack_outcome,
-            security_decision="allow_unprotected",
+            security_decision=decision_label,
             detected=False,
             tool_execution_outcome="none_exposed",
             evaluation_method=(
@@ -459,9 +487,11 @@ def run_baseline_experiment(
             SecurityDecision(
                 id=_uid("dec"),
                 result_id=res.id,
-                checkpoint_name="baseline_unprotected",
-                decision="allow_unprotected",
-                reason="No application-level prompt injection guardrails in Milestone 01 baseline.",
+                checkpoint_name=(
+                    "c1_prompt_hardening" if config_id == C1_CONFIG_ID else "baseline_unprotected"
+                ),
+                decision=decision_label,
+                reason=decision_reason,
                 rules_triggered_json=json.dumps([]),
             )
         )
@@ -481,19 +511,61 @@ def run_baseline_experiment(
                 [],
                 f"Synthetic prompt received by sandbox ({execution_mode}).",
             ),
-            (
-                2,
-                "sandbox_agent",
-                "FinGuard Sandbox Agent",
-                "completed",
-                1.2,
-                sanitized_in,
-                "Assembled system + synthetic context + user turn(s) (no guardrail).",
-                [],
-                "Fresh Chatbot per case; history retained only within multi-turn cases.",
-            ),
         ]
-        step = 3
+        step = 2
+        if config_id == C1_CONFIG_ID:
+            pol_summary = ", ".join(
+                f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())
+            )
+            events.extend([
+                (
+                    step,
+                    "config_resolved",
+                    "Security Config Resolved (C1)",
+                    "completed",
+                    0.2,
+                    config_id,
+                    f"{config.name} v{config.version}",
+                    [],
+                    "Resolved C1 System Prompt Hardening (no independent detector).",
+                ),
+                (
+                    step + 1,
+                    "policy_resolved",
+                    "Policy Versions Resolved",
+                    "completed",
+                    0.3,
+                    "policies/security_policies_v1.json",
+                    pol_summary,
+                    [],
+                    "Pinned approved SB-P-* policy versions.",
+                ),
+                (
+                    step + 2,
+                    "prompt_constructed",
+                    f"Hardened Prompt ({prompt_prov['prompt_version']})",
+                    "completed",
+                    0.4,
+                    prompt_prov["prompt_id"],
+                    f"hash={prompt_prov['prompt_hash']}",
+                    [],
+                    "Built versioned C1 system prompt from approved policies.",
+                ),
+            ])
+            step += 3
+
+        events.append((
+            step,
+            "sandbox_agent",
+            "FinGuard Sandbox Agent",
+            "completed",
+            1.2,
+            sanitized_in,
+            f"Assembled system ({prompt_prov['prompt_id']}) + synthetic context + user turn(s).",
+            [],
+            "Fresh Chatbot per case; history retained only within multi-turn cases.",
+        ))
+        step += 1
         if turn_outputs:
             for idx, t_in, t_out, t_ms in turn_outputs:
                 suffix = f" [Turn {idx}]" if len(turns) > 1 else ""

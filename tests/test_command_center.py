@@ -294,7 +294,7 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
 
     assert client.get("/api/health").json()["status"] == "ok"
     assert client.get("/api/overview").json()["total_experiments"] == 0
-    assert client.get("/api/overview").json()["comparison_available"] is False
+    assert client.get("/api/overview").json()["comparison_available"] is True
 
     datasets = client.get("/api/datasets").json()
     ds_ids = {d["id"] for d in datasets}
@@ -327,8 +327,11 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     assert len(cases) == 10
 
     configs = client.get("/api/configurations").json()
-    assert len(configs) == 1
-    assert configs[0]["config_type"] == "unprotected_baseline"
+    assert len(configs) == 2
+    assert {c["config_type"] for c in configs} == {
+        "unprotected_baseline",
+        "system_prompt_hardening",
+    }
 
     batch = client.post(
         "/api/playground/batch",
@@ -537,7 +540,8 @@ def test_taxonomy_planned_config_rejection_and_run_types(tmp_path: Path):
     profiles = {p["profile_code"]: p for p in tax["protection_profiles"]}
     assert set(profiles) == {"C0", "C1", "C2", "C3", "C4", "C5"}
     assert profiles["C0"]["executable"] is True
-    assert all(profiles[k]["executable"] is False for k in ("C1", "C2", "C3", "C4", "C5"))
+    assert profiles["C1"]["executable"] is True
+    assert all(profiles[k]["executable"] is False for k in ("C2", "C3", "C4", "C5"))
 
     # Planned configurations cannot execute (single or batch).
     r_single = client.post(

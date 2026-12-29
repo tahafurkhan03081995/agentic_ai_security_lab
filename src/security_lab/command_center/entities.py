@@ -199,3 +199,18 @@ class EvaluationRevision(Base):
     correction_reason: Mapped[str] = mapped_column(Text, default="")
     supporting_evidence_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ExperimentPromptProvenance(Base):
+    """Immutable prompt and policy version references persisted per experiment."""
+
+    __tablename__ = "experiment_prompt_provenance"
+
+    experiment_id: Mapped[str] = mapped_column(
+        ForeignKey("experiment_runs.id"), primary_key=True
+    )
+    prompt_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_versions_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

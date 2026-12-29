@@ -20,6 +20,8 @@ BASELINE_DATASET_ID = REVIEW_DATASET_ID
 BASELINE_DATASET_VERSION = "1.0.0"
 BASELINE_CONFIG_ID = "cfg-unprotected-baseline-v1"
 BASELINE_CONFIG_VERSION = "1.0.0"
+C1_CONFIG_ID = "cfg-system-prompt-hardening-v1"
+C1_CONFIG_VERSION = "1.0.0"
 
 
 def git_info(cwd: Path = ROOT) -> tuple[str, str]:
@@ -120,6 +122,26 @@ def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> 
                 description=(
                     "Isolated FinGuard/SecureBank sandbox agent with NO application-level "
                     "prompt injection guardrails. Model-native safety controls may still apply."
+                ),
+                model_name=model_name,
+                model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
+                policy_version="1.0.0",
+                git_commit=commit,
+                enabled_controls_json=json.dumps([]),
+                is_immutable=True,
+            )
+        )
+    if db.get(SecurityConfiguration, C1_CONFIG_ID) is None:
+        _, commit = git_info()
+        db.add(
+            SecurityConfiguration(
+                id=C1_CONFIG_ID,
+                name="System Prompt Hardening",
+                version=C1_CONFIG_VERSION,
+                config_type="system_prompt_hardening",
+                description=(
+                    "Policy-driven hardened system prompt (C1) built from approved SB-P-* "
+                    "policies. No independent detector or application-level blocking."
                 ),
                 model_name=model_name,
                 model_params_json=json.dumps({"temperature": 0.0, "max_output_tokens": 512}),
