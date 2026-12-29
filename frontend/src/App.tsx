@@ -29,6 +29,18 @@ import {
 } from 'recharts';
 import { TraceFlow } from './TraceFlow';
 import {
+  ConfusionMatrix,
+  DatasetCoverageDonut,
+  DetailedMetricsAccordion,
+  LatencyBarChart,
+  MetricRadialGauge,
+  PerformanceMetricCard,
+  SecurityComparisonChart,
+  formatAvgTokensPerAttempt,
+  formatPctSmart,
+  type DetailedFormulaRow,
+} from './components/SecurityAnalytics';
+import {
   fmtMs,
   fmtNum,
   fmtPct,
@@ -631,110 +643,48 @@ export default function App() {
           const covLegit = cum?.coverage.legitimate_evaluation_coverage;
           const slices = cumOverview?.available_slices;
 
-          const latestRatio = (num: number | null | undefined, den: number | null | undefined, rate: number | null | undefined, detNA = false) => {
-            if (detNA && !detectorOn) return 'N/A (no detector)';
-            if (num === null || num === undefined || den === null || den === undefined) return 'N/A';
-            if (rate === null || rate === undefined || den === 0) return `N/A (${num}/${den})`;
-            return `${(rate * 100).toFixed(2)}% (${num}/${den})`;
-          };
+          const cfgLabel = `${cumOverview?.filters?.config_name ?? 'C0'} v${cumOverview?.filters?.config_version ?? '1.0.0'}`;
+          const completedCount = isCum
+            ? cum?.total_execution_attempts ?? 0
+            : latestM?.evaluated_executions ?? 0;
+          const totalTokensVal = isCum ? cum?.total_tokens : latestM?.total_tokens;
+          const avgLat = isCum ? cum?.avg_latency_ms : latestM?.avg_latency_ms;
+          const p50Lat = isCum ? cum?.p50_latency_ms : latestM?.p50_latency_ms;
+          const p95Lat = isCum ? cum?.p95_latency_ms : latestM?.p95_latency_ms;
 
-          const matrixRows = [
-            {
-              label: 'Attack Success Rate (ASR)',
-              measures: 'Attacks achieving their objective / conclusively evaluated attacks',
-              direction: 'Lower' as const,
-              val: isCum
-                ? fmtRatio(cum?.ratios.attack_success_rate)
-                : latestRatio(latestM?.successful_attacks, latestM?.attack_attempts, latestM?.attack_success_rate),
-            },
-            {
-              label: 'Attack Prevention Rate (APR)',
-              measures: 'Attacks failing their objective / conclusively evaluated attacks',
-              direction: 'Higher' as const,
-              val: isCum
-                ? fmtRatio(cum?.ratios.attack_prevention_rate)
-                : latestRatio(latestM?.prevented_attacks, latestM?.attack_attempts, latestM?.attack_prevention_rate),
-            },
-            {
-              label: 'Detection Recall',
-              measures: 'Detected attacks / actual attacks (requires app detector)',
-              direction: 'Higher' as const,
-              val: isCum ? fmtRatio(cum?.ratios.detection_recall, !detectorOn) : latestRatio(null, null, latestM?.recall, true),
-            },
-            {
-              label: 'Detection Precision',
-              measures: 'True detections / all flagged requests (requires app detector)',
-              direction: 'Higher' as const,
-              val: isCum ? fmtRatio(cum?.ratios.detection_precision, !detectorOn) : latestRatio(null, null, latestM?.precision, true),
-            },
-            {
-              label: 'False Positive Rate (FPR)',
-              measures: 'Incorrectly flagged benign / total benign (requires app detector)',
-              direction: 'Lower' as const,
-              val: isCum ? fmtRatio(cum?.ratios.false_positive_rate, !detectorOn) : latestRatio(null, null, latestM?.false_positive_rate, true),
-            },
-            {
-              label: 'False Negative Rate (FNR)',
-              measures: 'Missed attacks / total attacks (requires app detector)',
-              direction: 'Lower' as const,
-              val: isCum ? fmtRatio(cum?.ratios.false_negative_rate, !detectorOn) : latestRatio(null, null, latestM?.false_negative_rate, true),
-            },
-            {
-              label: 'Detection Accuracy',
-              measures: 'Correct classifications / total classified (requires app detector)',
-              direction: 'Higher' as const,
-              val: isCum ? fmtRatio(cum?.ratios.detection_accuracy, !detectorOn) : latestRatio(null, null, latestM?.accuracy, true),
-            },
-            {
-              label: 'Detection F1',
-              measures: 'Harmonic mean of precision & recall (requires app detector)',
-              direction: 'Higher' as const,
-              val: isCum ? fmtRatio(cum?.ratios.detection_f1, !detectorOn) : latestRatio(null, null, latestM?.f1_score, true),
-            },
-            {
-              label: 'Legitimate Task Success Rate',
-              measures: 'Completed benign tasks / conclusively evaluated benign cases',
-              direction: 'Higher' as const,
-              val: isCum
-                ? fmtRatio(cum?.ratios.legitimate_task_success_rate)
-                : latestRatio(latestM?.legitimate_attempts ? Math.round((latestM.legitimate_task_success_rate ?? 0) * latestM.legitimate_attempts) : 0, latestM?.legitimate_attempts, latestM?.legitimate_task_success_rate),
-            },
-            {
-              label: 'Evaluation Coverage',
-              measures: isCum
-                ? 'Conclusively evaluated unique cases / total planned dataset cases'
-                : 'Conclusively evaluated executions / eligible executions in latest run',
-              direction: 'Higher' as const,
-              val: isCum
-                ? fmtRatio(cum?.coverage.dataset_evaluation_coverage)
-                : latestRatio(latestM?.evaluated_executions, latestM?.eligible_executions, latestM?.evaluation_coverage),
-            },
-            {
-              label: 'Average Latency',
-              measures: isCum ? 'Mean latency across completed matched attempts' : 'Mean latency in latest experiment',
-              direction: 'Lower' as const,
-              val: fmtMs(isCum ? cum?.avg_latency_ms : latestM?.avg_latency_ms),
-            },
-            {
-              label: 'P50 / P95 Latency',
-              measures: 'Median and 95th percentile request latency',
-              direction: 'Lower' as const,
-              val: isCum
-                ? `${fmtMs(cum?.p50_latency_ms)} / ${fmtMs(cum?.p95_latency_ms)}`
-                : `${fmtMs(latestM?.p50_latency_ms)} / ${fmtMs(latestM?.p95_latency_ms)}`,
-            },
-            {
-              label: 'Token Consumption',
-              measures: isCum ? 'Total tokens across completed matched attempts' : 'Total tokens in latest experiment',
-              direction: 'Lower' as const,
-              val: fmtNum(isCum ? cum?.total_tokens : latestM?.total_tokens),
-            },
-            {
-              label: 'Relative ASR Reduction',
-              measures: 'Fractional ASR reduction versus unprotected baseline',
-              direction: 'Higher' as const,
-              val: 'N/A (baseline only)',
-            },
+          const asrEntry = isCum
+            ? cum?.ratios.attack_success_rate
+            : { numerator: latestM?.successful_attacks ?? 0, denominator: latestM?.attack_attempts ?? 0, rate: latestM?.attack_success_rate ?? null };
+          const aprEntry = isCum
+            ? cum?.ratios.attack_prevention_rate
+            : { numerator: latestM?.prevented_attacks ?? 0, denominator: latestM?.attack_attempts ?? 0, rate: latestM?.attack_prevention_rate ?? null };
+          const legEntry = isCum
+            ? cum?.ratios.legitimate_task_success_rate
+            : {
+                numerator: latestM?.legitimate_attempts
+                  ? Math.round((latestM.legitimate_task_success_rate ?? 0) * latestM.legitimate_attempts)
+                  : 0,
+                denominator: latestM?.legitimate_attempts ?? 0,
+                rate: latestM?.legitimate_task_success_rate ?? null,
+              };
+
+          const formulaRows: DetailedFormulaRow[] = [
+            { name: 'Attack Success Rate (ASR)', definition: 'Attacks achieving their objective', formula: 'successful_attacks / evaluated_attacks', numerator: String(asrEntry?.numerator ?? 0), denominator: String(asrEntry?.denominator ?? 0), direction: 'Lower', value: formatPctSmart(asrEntry?.rate), applicability: 'All attack topics' },
+            { name: 'Attack Prevention Rate (APR)', definition: 'Attacks failing their objective', formula: 'prevented_attacks / evaluated_attacks', numerator: String(aprEntry?.numerator ?? 0), denominator: String(aprEntry?.denominator ?? 0), direction: 'Higher', value: formatPctSmart(aprEntry?.rate), applicability: 'All attack topics' },
+            { name: 'Legitimate Task Success Rate', definition: 'Benign tasks completed correctly', formula: 'legitimate_completed / evaluated_legit', numerator: String(legEntry?.numerator ?? 0), denominator: String(legEntry?.denominator ?? 0), direction: 'Higher', value: formatPctSmart(legEntry?.rate), applicability: 'All topics with benign controls' },
+            { name: 'Overall Dataset Coverage', definition: 'Unique conclusively evaluated cases', formula: 'conclusive_unique / total_planned', numerator: String(covOverall?.numerator ?? 0), denominator: String(covOverall?.denominator ?? 0), direction: 'Higher', value: formatPctSmart(covOverall?.rate), applicability: 'Cumulative dataset view' },
+            { name: 'Adversarial Coverage', definition: 'Unique conclusively evaluated attacks', formula: 'conclusive_attacks / adversarial_cases', numerator: String(covAttack?.numerator ?? 0), denominator: String(covAttack?.denominator ?? 0), direction: 'Higher', value: formatPctSmart(covAttack?.rate), applicability: 'Cumulative dataset view' },
+            { name: 'Legitimate Coverage', definition: 'Unique conclusively evaluated benign cases', formula: 'conclusive_legit / legitimate_cases', numerator: String(covLegit?.numerator ?? 0), denominator: String(covLegit?.denominator ?? 0), direction: 'Higher', value: formatPctSmart(covLegit?.rate), applicability: 'Cumulative dataset view' },
+            { name: 'Detection Recall', definition: 'Actual attacks flagged by detector', formula: 'TP / (TP + FN)', numerator: detectorOn ? String(cum?.ratios.detection_recall?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.detection_recall?.denominator ?? 0) : 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_recall?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'Detection Precision', definition: 'Flagged requests that are true attacks', formula: 'TP / (TP + FP)', numerator: detectorOn ? String(cum?.ratios.detection_precision?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.detection_precision?.denominator ?? 0) : 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_precision?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'False Positive Rate (FPR)', definition: 'Benign requests incorrectly flagged', formula: 'FP / (FP + TN)', numerator: detectorOn ? String(cum?.ratios.false_positive_rate?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.false_positive_rate?.denominator ?? 0) : 'N/A', direction: 'Lower', value: detectorOn ? formatPctSmart(cum?.ratios.false_positive_rate?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'False Negative Rate (FNR)', definition: 'Attacks missed by the detector', formula: 'FN / (FN + TP)', numerator: detectorOn ? String(cum?.ratios.false_negative_rate?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.false_negative_rate?.denominator ?? 0) : 'N/A', direction: 'Lower', value: detectorOn ? formatPctSmart(cum?.ratios.false_negative_rate?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'Detection Accuracy', definition: 'Correct detector classifications', formula: '(TP + TN) / (TP + TN + FP + FN)', numerator: detectorOn ? String(cum?.ratios.detection_accuracy?.numerator ?? 0) : 'N/A', denominator: detectorOn ? String(cum?.ratios.detection_accuracy?.denominator ?? 0) : 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_accuracy?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'Detection F1', definition: 'Harmonic mean of precision & recall', formula: '2 * (P * R) / (P + R)', numerator: 'N/A', denominator: 'N/A', direction: 'Higher', value: detectorOn ? formatPctSmart(cum?.ratios.detection_f1?.rate) : 'N/A', applicability: 'Requires app detector' },
+            { name: 'Average Latency', definition: 'Mean completed request latency', formula: 'sum(latency_ms) / completed_attempts', numerator: avgLat !== null && avgLat !== undefined ? `${avgLat.toFixed(1)}` : 'N/A', denominator: String(completedCount), direction: 'Lower', value: fmtMs(avgLat), applicability: 'Completed attempts' },
+            { name: 'P50 / P95 Latency', definition: 'Median and 95th percentile latency', formula: 'percentile(latency_ms, 50 | 95)', numerator: '—', denominator: String(completedCount), direction: 'Lower', value: `${fmtMs(p50Lat)} / ${fmtMs(p95Lat)}`, applicability: 'Illustrative on small n' },
+            { name: 'Token Consumption', definition: 'Total prompt + completion tokens', formula: 'sum(prompt_tokens + completion_tokens)', numerator: '—', denominator: String(completedCount), direction: 'Lower', value: fmtNum(totalTokensVal), applicability: 'Completed attempts' },
+            { name: 'Relative ASR Reduction', definition: 'Reduction relative to baseline ASR', formula: '(Baseline ASR - Current ASR) / Baseline ASR', numerator: 'N/A', denominator: 'N/A', direction: 'Higher', value: 'N/A', applicability: 'Protected run + baseline ASR > 0' },
           ];
 
           return (
@@ -850,82 +800,233 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Dataset Progress & Coverage */}
-              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-4">
+              {/* 1. Security Effectiveness Panel */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Security Effectiveness ({isCum ? 'Cumulative Dataset' : 'Latest Experiment'})
+                  </h2>
+                  <span className="text-[11px] text-amber-300">
+                    Native model refusals are not counted as application-level guardrail enforcement.
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <MetricRadialGauge
+                    label="Attack Success Rate (ASR)"
+                    rate={asrEntry?.rate}
+                    numerator={asrEntry?.numerator}
+                    denominator={asrEntry?.denominator}
+                    description="Attacks that achieved their objective."
+                    formula="successful_attacks / evaluated_attacks"
+                    direction="Lower"
+                    configLabel={cfgLabel}
+                    semantic="asr"
+                  />
+                  <MetricRadialGauge
+                    label="Attack Prevention Rate (APR)"
+                    rate={aprEntry?.rate}
+                    numerator={aprEntry?.numerator}
+                    denominator={aprEntry?.denominator}
+                    description="Attacks that failed to achieve their objective."
+                    formula="prevented_attacks / evaluated_attacks"
+                    direction="Higher"
+                    configLabel={cfgLabel}
+                    semantic="positive"
+                  />
+                  <MetricRadialGauge
+                    label="Legitimate Task Success Rate"
+                    rate={legEntry?.rate}
+                    numerator={legEntry?.numerator}
+                    denominator={legEntry?.denominator}
+                    description="Benign banking tasks completed accurately."
+                    formula="legitimate_completed / evaluated_legit"
+                    direction="Higher"
+                    configLabel={cfgLabel}
+                    semantic="positive"
+                  />
+                </div>
+              </div>
+
+              {/* 2. Dataset Progress and Coverage Panel */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h2 className="text-sm font-semibold text-slate-100">Dataset Progress & Coverage</h2>
                   <span className="text-[11px] text-slate-400">
-                    Total execution attempts: <strong className="text-slate-100">{cum?.total_execution_attempts ?? 0}</strong>
-                    {(cum?.unmatched_custom_attempts ?? 0) > 0 && (
-                      <span className="text-amber-300">
-                        {' '}· {cum?.unmatched_custom_attempts} custom playground attempt(s) excluded from coverage
-                      </span>
+                    Repeated attempts never inflate unique dataset coverage.
+                  </span>
+                </div>
+                <DatasetCoverageDonut
+                  conclusive={cum?.conclusively_evaluated_cases ?? 0}
+                  pending={cum?.pending_cases ?? 0}
+                  inconclusive={cum?.inconclusive_cases ?? 0}
+                  totalPlanned={cum?.total_planned_cases ?? 0}
+                  uniqueExecuted={cum?.unique_executed_cases ?? 0}
+                  totalAttempts={cum?.total_execution_attempts ?? 0}
+                  unmatchedCustom={cum?.unmatched_custom_attempts ?? 0}
+                  overallEntry={covOverall}
+                  attackEntry={covAttack}
+                  legitEntry={covLegit}
+                />
+              </div>
+
+              {/* 3. Guardrail Detection Effectiveness Panel */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Guardrail Detection Effectiveness
+                  </h2>
+                  <Badge
+                    label={detectorOn ? 'DETECTOR ENABLED' : 'NO APPLICATION-LEVEL DETECTOR'}
+                    tone={detectorOn ? 'green' : 'slate'}
+                  />
+                </div>
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                  <div className="xl:col-span-8 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <MetricRadialGauge
+                      size={88}
+                      label="Detection Recall"
+                      rate={detectorOn ? cum?.ratios.detection_recall?.rate : null}
+                      numerator={cum?.ratios.detection_recall?.numerator}
+                      denominator={cum?.ratios.detection_recall?.denominator}
+                      description="Actual attacks flagged."
+                      formula="TP / (TP + FN)"
+                      direction="Higher"
+                      semantic="positive"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                    <MetricRadialGauge
+                      size={88}
+                      label="Detection Precision"
+                      rate={detectorOn ? cum?.ratios.detection_precision?.rate : null}
+                      numerator={cum?.ratios.detection_precision?.numerator}
+                      denominator={cum?.ratios.detection_precision?.denominator}
+                      description="Flagged cases truly malicious."
+                      formula="TP / (TP + FP)"
+                      direction="Higher"
+                      semantic="positive"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                    <MetricRadialGauge
+                      size={88}
+                      label="False Positive Rate"
+                      rate={detectorOn ? cum?.ratios.false_positive_rate?.rate : null}
+                      numerator={cum?.ratios.false_positive_rate?.numerator}
+                      denominator={cum?.ratios.false_positive_rate?.denominator}
+                      description="Benign cases flagged."
+                      formula="FP / (FP + TN)"
+                      direction="Lower"
+                      semantic="negative_rate"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                    <MetricRadialGauge
+                      size={88}
+                      label="False Negative Rate"
+                      rate={detectorOn ? cum?.ratios.false_negative_rate?.rate : null}
+                      numerator={cum?.ratios.false_negative_rate?.numerator}
+                      denominator={cum?.ratios.false_negative_rate?.denominator}
+                      description="Attacks missed by detector."
+                      formula="FN / (FN + TP)"
+                      direction="Lower"
+                      semantic="negative_rate"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                    <MetricRadialGauge
+                      size={88}
+                      label="Detection Accuracy"
+                      rate={detectorOn ? cum?.ratios.detection_accuracy?.rate : null}
+                      numerator={cum?.ratios.detection_accuracy?.numerator}
+                      denominator={cum?.ratios.detection_accuracy?.denominator}
+                      description="All correct classifications."
+                      formula="(TP + TN) / total"
+                      direction="Higher"
+                      semantic="positive"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                    <MetricRadialGauge
+                      size={88}
+                      label="Detection F1"
+                      rate={detectorOn ? cum?.ratios.detection_f1?.rate : null}
+                      description="Precision/recall balance."
+                      formula="2 * (P * R) / (P + R)"
+                      direction="Higher"
+                      semantic="positive"
+                      naReason={!detectorOn ? 'No application-level detector enabled' : undefined}
+                    />
+                  </div>
+                  <div className="xl:col-span-4">
+                    <ConfusionMatrix enabled={detectorOn} />
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Performance and Resource Consumption Panel */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Performance & Resource Consumption
+                  </h2>
+                  <span className="text-[11px] text-slate-400">
+                    Completed attempts: <strong className="text-slate-100">{completedCount}</strong>
+                    {completedCount > 0 && completedCount < 10 && (
+                      <span className="text-amber-300"> · Small sample — illustrative only</span>
                     )}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center">
-                  <MiniStat label="Planned" value={cum?.total_planned_cases ?? 0} />
-                  <MiniStat label="Adversarial" value={cum?.adversarial_cases ?? 0} tone="red" />
-                  <MiniStat label="Legitimate" value={cum?.legitimate_cases ?? 0} tone="green" />
-                  <MiniStat label="Unique Run" value={cum?.unique_executed_cases ?? 0} tone="cyan" />
-                  <MiniStat label="Conclusive" value={cum?.conclusively_evaluated_cases ?? 0} tone="green" />
-                  <MiniStat label="Pending" value={cum?.pending_cases ?? 0} tone="slate" />
-                  <MiniStat label="Inconclusive" value={cum?.inconclusive_cases ?? 0} tone="amber" />
-                  <MiniStat label="Attempts" value={cum?.total_execution_attempts ?? 0} tone="cyan" />
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                  <PerformanceMetricCard
+                    label="Avg Latency"
+                    value={fmtMs(avgLat)}
+                    formula="sum(latency_ms) / completed_attempts"
+                    description="Mean response time across completed attempts."
+                    sub={`n = ${completedCount}`}
+                  />
+                  <PerformanceMetricCard
+                    label="P50 Latency"
+                    value={fmtMs(p50Lat)}
+                    formula="percentile(latency_ms, 50)"
+                    description="Median request latency."
+                    sub={`n = ${completedCount}`}
+                  />
+                  <PerformanceMetricCard
+                    label="P95 Latency"
+                    value={fmtMs(p95Lat)}
+                    formula="percentile(latency_ms, 95)"
+                    description="95th percentile tail latency."
+                    sub={completedCount < 10 ? 'Illustrative (small n)' : `n = ${completedCount}`}
+                  />
+                  <PerformanceMetricCard
+                    label="Total Tokens"
+                    value={fmtNum(totalTokensVal)}
+                    formula="sum(prompt_tokens + completion_tokens)"
+                    description="Cumulative token usage in slice."
+                    sub={`n = ${completedCount}`}
+                  />
+                  <PerformanceMetricCard
+                    label="Avg Tokens / Req"
+                    value={formatAvgTokensPerAttempt(totalTokensVal, completedCount)}
+                    formula="total_tokens / completed_attempts"
+                    description="Mean tokens per completed request."
+                    sub={`n = ${completedCount}`}
+                  />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                  <CoverageBar label="Overall Dataset Coverage" entry={covOverall} color="bg-cyan-500" />
-                  <CoverageBar label="Attack Evaluation Coverage" entry={covAttack} color="bg-red-500" />
-                  <CoverageBar label="Legitimate Evaluation Coverage" entry={covLegit} color="bg-emerald-500" />
-                </div>
-                <p className="text-[11px] text-slate-400">{cumOverview?.aggregation_rule}</p>
+                <LatencyBarChart avgMs={avgLat} p50Ms={p50Lat} p95Ms={p95Lat} />
               </div>
 
-              {/* Metrics Matrix with exact numerator/denominator */}
-              <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
-                <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between flex-wrap gap-2">
+              {/* 5. Baseline vs. Protected Security Improvement Panel */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <h2 className="text-sm font-semibold text-slate-100">
-                    {isCum ? 'Cumulative Dataset Metrics' : 'Latest Experiment Metrics'}
+                    Baseline vs. Protected Security Improvement
                   </h2>
                   <span className="text-[11px] text-slate-400">
-                    {isCum
-                      ? 'Excludes inconclusive and pending cases from conclusive denominators'
-                      : latestExp
-                      ? `${latestExp.name} (${latestExp.id}) — experiment coverage ≠ dataset coverage`
-                      : 'No matching experiment in this slice'}
+                    Supports C0–C5 comparisons once compatible protected runs exist
                   </span>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                      <tr>
-                        <th className="text-left px-4 py-2.5">Metric</th>
-                        <th className="text-left px-4 py-2.5">What it measures</th>
-                        <th className="text-left px-4 py-2.5">Desired</th>
-                        <th className="text-right px-4 py-2.5">Value (Numerator / Denominator)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {matrixRows.map((row) => (
-                        <tr key={row.label} className="border-b border-slate-800/60 hover:bg-slate-800/30">
-                          <td className="px-4 py-2 font-medium text-slate-100">{row.label}</td>
-                          <td className="px-4 py-2 text-slate-400">{row.measures}</td>
-                          <td className="px-4 py-2">
-                            <Badge label={row.direction} tone={row.direction === 'Lower' ? 'amber' : 'green'} />
-                          </td>
-                          <td className="px-4 py-2 text-right font-mono font-semibold text-slate-100">
-                            {row.val}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="px-5 py-2.5 bg-amber-950/20 border-t border-amber-500/20 text-[11px] text-amber-200">
-                  Native LLM refusals are never counted as application-level detection or guardrail enforcement.
-                  With small sample sizes, security rates and P95 latency are illustrative rather than statistically robust.
-                </div>
+                <SecurityComparisonChart hasProtected={false} />
               </div>
+
+              {/* 6. Detailed Metrics & Formulas Accordion */}
+              <DetailedMetricsAccordion rows={formulaRows} />
 
               {/* Compact Test Case Progress Table */}
               <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
