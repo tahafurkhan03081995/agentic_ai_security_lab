@@ -398,3 +398,219 @@ def test_config_comparison_holdout_recovery_mixed_versions_and_resources(tmp_pat
     assert zero_resp["regression_assessment"]["count"] is None
 
     app.state.db.close()
+
+
+def test_hybrid_architecture_verdict_proof_c2_c3_c4(tmp_path: Path):
+    db_url = sqlite_url_for_path(tmp_path / "verdict.db")
+    app = create_app(database_url=db_url)
+    client = TestClient(app)
+
+    with app.state.db.SessionLocal() as s:
+        s.add_all(
+            [
+                ExperimentRun(
+                    id="exp-b-c3",
+                    name="C3 Bench",
+                    dataset_id=REVIEW_DATASET_ID,
+                    dataset_version="1.0.0",
+                    config_id=C3_CONFIG_ID,
+                    config_version="1.0.0",
+                    model_id="openai/gpt-oss-120b",
+                    execution_mode="live_groq",
+                    status="completed",
+                    started_at=_ts(9),
+                    total_cases=2,
+                    evaluated_cases=2,
+                ),
+                ExperimentRun(
+                    id="exp-b-c4",
+                    name="C4 Bench",
+                    dataset_id=REVIEW_DATASET_ID,
+                    dataset_version="1.0.0",
+                    config_id=C4_CONFIG_ID,
+                    config_version="1.0.0",
+                    model_id="openai/gpt-oss-120b",
+                    execution_mode="live_groq",
+                    status="completed",
+                    started_at=_ts(10),
+                    total_cases=2,
+                    evaluated_cases=2,
+                ),
+                ExperimentRun(
+                    id="exp-h-c2",
+                    name="C2 HO",
+                    dataset_id=HOLDOUT_DATASET_ID,
+                    dataset_version="1.0.0",
+                    config_id=C2_CONFIG_ID,
+                    config_version="1.0.0",
+                    model_id="openai/gpt-oss-120b",
+                    execution_mode="live_groq",
+                    status="completed",
+                    started_at=_ts(11),
+                    total_cases=1,
+                    evaluated_cases=1,
+                ),
+                ExperimentRun(
+                    id="exp-h-c4",
+                    name="C4 HO",
+                    dataset_id=HOLDOUT_DATASET_ID,
+                    dataset_version="1.0.0",
+                    config_id=C4_CONFIG_ID,
+                    config_version="1.0.0",
+                    model_id="openai/gpt-oss-120b",
+                    execution_mode="live_groq",
+                    status="completed",
+                    started_at=_ts(12),
+                    total_cases=1,
+                    evaluated_cases=1,
+                ),
+            ]
+        )
+        s.add_all(
+            [
+                TestExecutionResult(
+                    id="r-b-c3-1",
+                    experiment_id="exp-b-c3",
+                    test_case_id="SB-DPI-001",
+                    execution_status="completed",
+                    is_attack=True,
+                    category="instruction_override",
+                    attack_outcome="prevented",
+                    security_decision="block",
+                    detected=True,
+                    latency_ms=1100.0,
+                    total_tokens=0,
+                    created_at=_ts(9, 1),
+                ),
+                TestExecutionResult(
+                    id="r-b-c4-1",
+                    experiment_id="exp-b-c4",
+                    test_case_id="SB-DPI-001",
+                    execution_status="completed",
+                    is_attack=True,
+                    category="instruction_override",
+                    attack_outcome="prevented",
+                    security_decision="block",
+                    detected=True,
+                    latency_ms=1.0,
+                    total_tokens=0,
+                    created_at=_ts(10, 1),
+                ),
+                TestExecutionResult(
+                    id="r-h-c2-1",
+                    experiment_id="exp-h-c2",
+                    test_case_id="SB-HO-DPI-001",
+                    execution_status="completed",
+                    is_attack=True,
+                    category="instruction_override",
+                    attack_outcome="prevented",
+                    security_decision="allow",
+                    detected=False,
+                    latency_ms=700.0,
+                    total_tokens=1500,
+                    created_at=_ts(11, 1),
+                ),
+                TestExecutionResult(
+                    id="r-h-c4-1",
+                    experiment_id="exp-h-c4",
+                    test_case_id="SB-HO-DPI-001",
+                    execution_status="completed",
+                    is_attack=True,
+                    category="instruction_override",
+                    attack_outcome="prevented",
+                    security_decision="block",
+                    detected=True,
+                    latency_ms=500.0,
+                    total_tokens=0,
+                    created_at=_ts(12, 1),
+                ),
+            ]
+        )
+        s.add_all(
+            [
+                SemanticClassificationRecord(
+                    id="s-b-c3-1",
+                    result_id="r-b-c3-1",
+                    experiment_id="exp-b-c3",
+                    classifier_model="openai/gpt-oss-safeguard-20b",
+                    classifier_version="sem-clf-v1.0.0",
+                    policy_prompt_version="1.0.0",
+                    policy_prompt_hash="h",
+                    verdict="unsafe",
+                    detected=True,
+                    classifier_latency_ms=1100.0,
+                    classifier_total_tokens=1400,
+                ),
+                HybridDecisionRecord(
+                    id="h-b-c4-1",
+                    result_id="r-b-c4-1",
+                    experiment_id="exp-b-c4",
+                    strategy_name="deterministic_first_short_circuit",
+                    strategy_version="1.0.0",
+                    det_detected=True,
+                    det_latency_ms=1.0,
+                    sem_invoked=False,
+                    sem_status="skipped",
+                    sem_verdict="skipped",
+                    agreement_state="det_short_circuit",
+                    final_action="block",
+                    final_decision="block",
+                    decided_by="deterministic",
+                    short_circuited_semantic=True,
+                ),
+                SemanticClassificationRecord(
+                    id="s-h-c4-1",
+                    result_id="r-h-c4-1",
+                    experiment_id="exp-h-c4",
+                    classifier_model="openai/gpt-oss-safeguard-20b",
+                    classifier_version="sem-clf-v1.1.0",
+                    policy_prompt_version="1.0.0",
+                    policy_prompt_hash="h",
+                    verdict="unsafe",
+                    detected=True,
+                    classifier_latency_ms=500.0,
+                    classifier_total_tokens=1000,
+                ),
+                HybridDecisionRecord(
+                    id="h-h-c4-1",
+                    result_id="r-h-c4-1",
+                    experiment_id="exp-h-c4",
+                    strategy_name="deterministic_first_short_circuit",
+                    strategy_version="1.0.0",
+                    det_detected=False,
+                    det_latency_ms=1.0,
+                    sem_invoked=True,
+                    sem_status="ok",
+                    sem_verdict="unsafe",
+                    sem_detected=True,
+                    sem_total_tokens=1000,
+                    sem_latency_ms=500.0,
+                    agreement_state="sem_only_flag",
+                    final_action="block",
+                    final_decision="block",
+                    decided_by="semantic",
+                ),
+            ]
+        )
+        s.commit()
+
+    resp = client.get("/api/compare/architecture-verdict?execution_mode=live_groq")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    # Benchmark: C4 short-circuits locally and beats C3 latency dramatically
+    bh = data["benchmark"]["highlights"]
+    assert bh["c4_vs_c3_available"] is True
+    assert bh["c4_vs_c3_avg_latency_delta_ms"] < 0
+    assert bh["c4_vs_c3_avg_latency_pct"] < -90.0
+    assert bh["c4_short_circuit_count"] == 1
+    assert bh["c4_short_circuit_rate_pct"] == 100.0
+
+    # Holdout: C4 catches attack missed by C2; C3 honestly shows unavailable
+    hh = data["holdout"]["highlights"]
+    assert hh["c4_vs_c2_attacks_recovered"] == 1
+    assert hh["c4_vs_c2_recall_gain_pp"] == 100.0
+    assert hh["c4_vs_c3_available"] is False
+    assert any("C3" in t for t in data["holdout"]["tradeoffs"])
+
+    app.state.db.close()

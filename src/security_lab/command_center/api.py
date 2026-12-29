@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from security_lab.command_center.comparisons import (
     build_classifier_version_comparison,
     build_configuration_comparison,
+    build_hybrid_architecture_verdict,
 )
 from security_lab.command_center.db import Database
 from security_lab.command_center.entities import (
@@ -429,6 +430,13 @@ def create_app(
             date_from=req.date_from,
             date_to=req.date_to,
         )
+
+    @app.get("/api/compare/architecture-verdict")
+    def compare_architecture_verdict(
+        db: DbSession,
+        execution_mode: ExecutionMode = "live_groq",
+    ) -> dict[str, Any]:
+        return build_hybrid_architecture_verdict(db=db, execution_mode=execution_mode)
 
     @app.get("/api/compare/classifier-versions")
     def compare_classifier_versions(

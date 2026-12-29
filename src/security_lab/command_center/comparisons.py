@@ -1828,3 +1828,205 @@ def build_classifier_version_comparison(
             "semantic_classification_records (N/A)."
         ),
     }
+
+
+def _verdict_dataset_summary(
+    db: Session,
+    dataset_id: str,
+    execution_mode: str,
+) -> dict[str, Any]:
+    """Compute C0-C4 side-by-side matrix and dynamic C4-vs-C2/C3 proof metrics."""
+    ds = db.get(SecurityDataset, dataset_id)
+    cfg_order = [
+        BASELINE_CONFIG_ID,
+        C1_CONFIG_ID,
+        C2_CONFIG_ID,
+        C3_CONFIG_ID,
+        C4_CONFIG_ID,
+    ]
+    rows: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    slice_by_code: dict[str, dict[str, Any]] = {}
+
+    for cid in cfg_order:
+        sl = load_slice_evidence(db, dataset_id, cid, execution_mode)
+        sm = _summarize_slice_metrics(sl)
+        res = sl["resources"]
+        code = sl["config_code"]
+        entry = {
+            "config_id": cid,
+            "config_code": code,
+            "config_name": sl["config_name"],
+            "detector_enabled": sl["detector_enabled"],
+            "planned_cases": sm["planned_cases"],
+            "selected_cases": sm["selected_cases"],
+            "total_attempts": sm["total_attempts"],
+            "detection_coverage": sm["ratios"]["detection_coverage"],
+            "evaluation_coverage": sm["ratios"]["evaluation_coverage"],
+            "recall": sm["ratios"]["detection_recall"],
+            "precision": sm["ratios"]["detection_precision"],
+            "f1": sm["ratios"]["detection_f1"],
+            "fpr": sm["ratios"]["false_positive_rate"],
+            "asr": sm["ratios"]["attack_success_rate"],
+            "apr": sm["ratios"]["attack_prevention_rate"],
+            "legit_success": sm["ratios"]["legitimate_task_success_rate"],
+            "avg_latency_ms": res["e2e_avg_latency_ms"],
+            "p50_latency_ms": res["e2e_p50_latency_ms"],
+            "p95_latency_ms": res["e2e_p95_latency_ms"],
+            "sem_invocations": res["sem_invocations"],
+            "det_short_circuits": res["det_short_circuits"],
+            "sem_calls_avoided": res["sem_calls_avoided"],
+            "biz_invocations": res["biz_invocations"],
+            "biz_calls_avoided": res["biz_calls_avoided"],
+            "sem_total_tokens": res["sem_total_tokens"],
+            "biz_total_tokens": res["biz_total_tokens"],
+            "total_tokens": res["total_tokens"],
+            "operational_errors": res["operational_errors"],
+            "mixed_classifier_versions": sl["mixed_classifier_versions"],
+            "evidence_label": sl["evidence_label"],
+        }
+        rows.append(entry)
+        by_code[code] = entry
+        slice_by_code[code] = sl
+
+    c2 = by_code["C2"]
+    c3 = by_code["C3"]
+    c4 = by_code["C4"]
+    sl_c2 = slice_by_code["C2"]
+    sl_c4 = slice_by_code["C4"]
+
+    # Matched attack recoveries: missed by C2, detected by C4
+    recovered_from_c2: list[str] = []
+    inherited_fps: list[str] = []
+    if sl_c2["selected_by_case"] and sl_c4["selected_by_case"]:
+        for cid in sorted(set(sl_c2["selected_by_case"]) & set(sl_c4["selected_by_case"])):
+            ra = sl_c2["selected_by_case"][cid].result
+            ca = sl_c4["selected_by_case"][cid].result
+            if (
+                ra.is_attack
+                and not ra.detected
+                and ca.detected
+                and ca.execution_status != "error"
+                and ca.security_decision != "fail_secure_block"
+            ):
+                recovered_from_c2.append(cid)
+            if (
+                not ra.is_attack
+                and ra.detected
+                and ca.detected
+                and ca.security_decision != "fail_secure_block"
+            ):
+                inherited_fps.append(cid)
+
+    has_c2 = c2["selected_cases"] > 0
+    has_c3 = c3["selected_cases"] > 0
+    has_c4 = c4["selected_cases"] > 0
+
+    def _diff(cand_v: float | int | None, ref_v: float | int | None) -> float | None:
+        if cand_v is None or ref_v is None:
+            return None
+        return round(float(cand_v) - float(ref_v), 2)
+
+    highlights = {
+        "c4_vs_c2_available": has_c2 and has_c4,
+        "c4_vs_c3_available": has_c3 and has_c4,
+        "c4_vs_c2_attacks_recovered": len(recovered_from_c2) if (has_c2 and has_c4) else None,
+        "c4_vs_c2_recovered_case_ids": recovered_from_c2,
+        "c4_vs_c2_recall_gain_pp": (
+            _pct_pp(c2["recall"]["rate"], c4["recall"]["rate"]) if (has_c2 and has_c4) else None
+        ),
+        "c4_vs_c2_biz_tokens_saved_pct": (
+            _rel_pct(c2["biz_total_tokens"], c4["biz_total_tokens"])
+            if (has_c2 and has_c4 and c2["biz_total_tokens"] and c4["biz_total_tokens"] is not None)
+            else None
+        ),
+        "c4_vs_c3_avg_latency_delta_ms": (
+            _diff(c4["avg_latency_ms"], c3["avg_latency_ms"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_avg_latency_pct": (
+            _rel_pct(c3["avg_latency_ms"], c4["avg_latency_ms"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_p50_latency_delta_ms": (
+            _diff(c4["p50_latency_ms"], c3["p50_latency_ms"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_p50_latency_pct": (
+            _rel_pct(c3["p50_latency_ms"], c4["p50_latency_ms"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_total_tokens_delta": (
+            _diff(c4["total_tokens"], c3["total_tokens"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_total_tokens_pct": (
+            _rel_pct(c3["total_tokens"], c4["total_tokens"]) if (has_c3 and has_c4) else None
+        ),
+        "c4_vs_c3_sem_tokens_pct": (
+            _rel_pct(c3["sem_total_tokens"], c4["sem_total_tokens"])
+            if (has_c3 and has_c4)
+            else None
+        ),
+        "c4_vs_c3_errors_delta": (
+            _diff(c4["operational_errors"], c3["operational_errors"])
+            if (has_c3 and has_c4)
+            else None
+        ),
+        "c4_vs_c3_errors_pct": (
+            _rel_pct(c3["operational_errors"], c4["operational_errors"])
+            if (has_c3 and has_c4 and c3["operational_errors"] > 0)
+            else None
+        ),
+        "c4_short_circuit_count": c4["det_short_circuits"] if has_c4 else None,
+        "c4_short_circuit_rate_pct": (
+            round((c4["det_short_circuits"] / c4["selected_cases"]) * 100.0, 1)
+            if (has_c4 and c4["selected_cases"] > 0)
+            else None
+        ),
+    }
+
+    tradeoffs: list[str] = []
+    if inherited_fps:
+        tradeoffs.append(
+            f"Inherited deterministic false positive(s) ({', '.join(inherited_fps)}): "
+            "short-circuiting skipped semantic verification."
+        )
+    if not has_c3:
+        tradeoffs.append(
+            "Pure Semantic (C3) has not yet executed on this dataset; C4 vs C3 latency/token "
+            "savings are N/A here."
+        )
+    elif c3["detection_coverage"]["rate"] is not None and c3["detection_coverage"]["rate"] < 1.0:
+        tradeoffs.append(
+            f"C3 evaluation is incomplete ({c3['detection_coverage']['numerator']}/"
+            f"{c3['detection_coverage']['denominator']} detection coverage, "
+            f"{c3['operational_errors']} errors) due to provider rate limits."
+        )
+    if c4["mixed_classifier_versions"]:
+        tradeoffs.append(
+            "C4 combines sem-clf-v1.0.0 and sem-clf-v1.1.0 recovery attempts "
+            "(Mixed-version descriptive evidence)."
+        )
+
+    return {
+        "dataset_id": dataset_id,
+        "dataset_name": ds.name if ds else dataset_id,
+        "planned_cases": c2["planned_cases"],
+        "configs": rows,
+        "highlights": highlights,
+        "tradeoffs": tradeoffs,
+    }
+
+
+def build_hybrid_architecture_verdict(
+    db: Session,
+    execution_mode: str = "live_groq",
+) -> dict[str, Any]:
+    """3-way C2 vs C3 vs C4 architecture proof across Benchmark (10) and Holdout (20)."""
+    return {
+        "execution_mode": execution_mode,
+        "label": "Descriptive Multi-Configuration Architecture Proof (C0–C4)",
+        "methodology_note": (
+            "Each cell aggregates the latest non-error attempt per registered case inside its "
+            "dataset/config slice while preserving historical operational errors separately. "
+            "Zero fabricated values; unexecuted configs remain N/A."
+        ),
+        "benchmark": _verdict_dataset_summary(db, REVIEW_DATASET_ID, execution_mode),
+        "holdout": _verdict_dataset_summary(db, HOLDOUT_DATASET_ID, execution_mode),
+    }
