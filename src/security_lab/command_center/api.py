@@ -32,6 +32,7 @@ from security_lab.command_center.metrics import (
     compute_cumulative_dataset_metrics,
     normalize_metrics_for_config,
 )
+from security_lab.command_center.monitoring import build_monitoring_ops
 from security_lab.command_center.sandbox import run_baseline_experiment
 from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import (
@@ -962,6 +963,42 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             "baseline": base["cumulative"],
             "current": curr["cumulative"],
         }
+
+    @app.get("/api/monitoring/ops")
+    def monitoring_ops(
+        db: DbSession,
+        dataset_id: str | None = None,
+        config_id: str | None = None,
+        execution_mode: ExecutionMode = "live_groq",
+        model_id: str | None = None,
+        attack_category: str | None = None,
+        experiment_id: str | None = None,
+        evaluator_version: str | None = None,
+        execution_status: str | None = None,
+        attack_outcome: str | None = None,
+        security_decision: str | None = None,
+        severity: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        view_mode: Literal["cumulative", "experiment"] = "cumulative",
+    ) -> dict[str, Any]:
+        return build_monitoring_ops(
+            db=db,
+            dataset_id=dataset_id,
+            config_id=config_id,
+            execution_mode=execution_mode,
+            model_id=model_id,
+            attack_category=attack_category,
+            experiment_id=experiment_id,
+            evaluator_version=evaluator_version,
+            execution_status=execution_status,
+            attack_outcome=attack_outcome,
+            security_decision=security_decision,
+            severity=severity,
+            date_from=date_from,
+            date_to=date_to,
+            view_mode=view_mode,
+        )
 
     @app.get("/api/monitoring")
     def monitoring(

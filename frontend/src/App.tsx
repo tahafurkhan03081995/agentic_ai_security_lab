@@ -40,6 +40,7 @@ import {
   formatPctSmart,
   type DetailedFormulaRow,
 } from './components/SecurityAnalytics';
+import { SecurityMonitoringOps } from './components/SecurityMonitoringOps';
 import {
   fmtMs,
   fmtNum,
@@ -1630,124 +1631,13 @@ export default function App() {
         )}
 
         {section === 'monitoring' && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-xs flex flex-wrap justify-between items-center gap-3">
-              <div className="flex items-center gap-3 flex-wrap">
-                <span>
-                  Source: <strong>{monitoring?.source ?? 'stored_live_experiments'}</strong>
-                </span>
-                <Badge label="LIVE GROQ" tone="cyan" />
-                <span>
-                  External live traffic: <strong className="text-amber-400">Not connected</strong>
-                </span>
-              </div>
-              <span className="text-slate-400">Last updated: {monitoring?.last_updated ?? 'Never'}</span>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <KpiCard label="Live Runs" value={String(monitoring?.summary?.total_runs ?? 0)} />
-              <KpiCard
-                label="Cases Evaluated"
-                value={String(monitoring?.summary?.total_evaluated_cases ?? 0)}
-              />
-              <KpiCard
-                label="Avg Latency"
-                value={fmtMs(monitoring?.summary?.avg_latency_ms)}
-                tone="amber"
-              />
-              <KpiCard
-                label="Total Tokens"
-                value={fmtNum(monitoring?.summary?.total_tokens)}
-                tone="green"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 h-72">
-                <h3 className="text-xs font-semibold text-slate-300 mb-3">
-                  Attack Success vs. Legitimate Task Success (%)
-                </h3>
-                <ResponsiveContainer width="100%" height="84%">
-                  <BarChart data={monitoring?.series ?? []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} />
-                    <YAxis stroke="#94a3b8" fontSize={10} domain={[0, 100]} />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="attack_success_rate" name="ASR %" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                    <Bar
-                      dataKey="legitimate_task_success_rate"
-                      name="Legit Success %"
-                      fill="#10b981"
-                      radius={[4, 4, 0, 0]}
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 h-72">
-                <h3 className="text-xs font-semibold text-slate-300 mb-3">
-                  Latency Trend (Avg / P50 / P95 ms)
-                </h3>
-                <ResponsiveContainer width="100%" height="84%">
-                  <LineChart data={monitoring?.series ?? []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} />
-                    <YAxis stroke="#94a3b8" fontSize={10} />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Line type="monotone" dataKey="avg_latency_ms" name="Avg ms" stroke="#22d3ee" strokeWidth={2} />
-                    <Line type="monotone" dataKey="p50_latency_ms" name="P50 ms" stroke="#10b981" strokeWidth={2} />
-                    <Line type="monotone" dataKey="p95_latency_ms" name="P95 ms" stroke="#f59e0b" strokeWidth={2} />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 h-72">
-                <h3 className="text-xs font-semibold text-slate-300 mb-3">
-                  Token Consumption by Experiment
-                </h3>
-                <ResponsiveContainer width="100%" height="84%">
-                  <BarChart data={monitoring?.series ?? []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} />
-                    <YAxis stroke="#94a3b8" fontSize={10} />
-                    <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                    />
-                    <Bar dataKey="total_tokens" name="Tokens" fill="#22d3ee" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 h-72">
-                <h3 className="text-xs font-semibold text-slate-300 mb-3">
-                  Confirmed Findings by Category
-                </h3>
-                {categoryChartData.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="84%">
-                    <BarChart data={categoryChartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="category" stroke="#94a3b8" fontSize={10} />
-                      <YAxis stroke="#94a3b8" fontSize={10} allowDecimals={false} />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 12 }}
-                      />
-                      <Bar dataKey="count" name="Findings" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className="h-[84%] flex items-center justify-center text-xs text-slate-500">
-                    No confirmed live vulnerabilities recorded yet.
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <SecurityMonitoringOps
+            onOpenTrace={async (expId, resId) => {
+              setTraceExpId(expId);
+              await loadResultsForExperiment(expId, resId);
+              setSection('traces');
+            }}
+          />
         )}
 
         {section === 'traces' && (
