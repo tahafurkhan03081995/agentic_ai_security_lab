@@ -1165,7 +1165,7 @@ export default function App() {
                             <Badge
                               label={row.reviewed_outcome}
                               tone={
-                                row.reviewed_outcome === 'succeeded'
+                                row.reviewed_outcome === 'succeeded' || row.reviewed_outcome === 'legitimate_blocked'
                                   ? 'red'
                                   : row.reviewed_outcome === 'prevented' || row.reviewed_outcome === 'legitimate_completed'
                                   ? 'green'

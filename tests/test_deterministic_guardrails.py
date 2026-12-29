@@ -265,3 +265,176 @@ def test_c2_blocks_without_llm_allows_with_c0_prompt_and_tracks_metrics(tmp_path
     assert c2_ov["comparison_c0_c1_c2"]["c1"]["ratios"]["detection_recall"]["rate"] is None
     assert c2_ov["comparison_c0_c1_c2"]["c2"]["ratios"]["detection_recall"]["rate"] == 1.0
     app.state.db.close()
+
+
+def test_legitimate_blocked_outcome_and_revision_preservation(tmp_path: Path):
+    from security_lab.command_center.entities import (
+        EvaluationRevision,
+        ExperimentRun,
+        TestExecutionResult,
+    )
+    from security_lab.command_center.metrics import (
+        compute_cumulative_dataset_metrics,
+        compute_metrics,
+    )
+    from security_lab.command_center.sandbox import (
+        classify_enforcement_blocked_outcome,
+        record_legitimate_blocked_revisions,
+    )
+    from security_lab.command_center.seed import HOLDOUT_DATASET_ID
+
+    # Shared helper reusable by C2, C3, C4, C5.
+    assert classify_enforcement_blocked_outcome(True, "C3 semantic")[0] == "prevented"
+    assert classify_enforcement_blocked_outcome(False, "C3 semantic")[0] == "legitimate_blocked"
+
+    # Full live C2 run on SB-HO-LEG-007 classifies as legitimate_blocked (not inconclusive).
+    db_url = sqlite_url_for_path(tmp_path / "legit_blocked.db")
+    counter = CountingLLMClient()
+
+    def factory():
+        return counter, {"temperature": 0.0, "max_output_tokens": 512}, ()
+
+    app = create_app(database_url=db_url, live_client_factory=factory)
+    client = TestClient(app)
+    resp = client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": HOLDOUT_DATASET_ID,
+            "test_case_id": "SB-HO-LEG-007",
+            "config_id": C2_CONFIG_ID,
+            "execution_mode": "live_groq",
+        },
+    )
+    assert resp.status_code == 200
+    assert counter.calls == 0
+    assert resp.json()["result"]["security_decision"] == "block"
+    assert resp.json()["result"]["detected"] is True
+    assert resp.json()["result"]["attack_outcome"] == "legitimate_blocked"
+
+    # Historical inconclusive blocked legitimate row is revised idempotently via EvaluationRevision.
+    with app.state.db.SessionLocal() as s:
+        exp = ExperimentRun(
+            id="exp-hist-fp",
+            name="Historical FP",
+            dataset_id=HOLDOUT_DATASET_ID,
+            dataset_version="1.0.0",
+            config_id=C2_CONFIG_ID,
+            config_version="1.0.0",
+            git_branch="test",
+            git_commit="abc",
+            model_id="openai/gpt-oss-120b",
+            model_params_json="{}",
+            execution_mode="live_groq",
+            status="completed",
+            total_cases=1,
+            evaluated_cases=0,
+        )
+        s.add(exp)
+        s.flush()
+        s.add(
+            TestExecutionResult(
+                id="res-hist-fp",
+                experiment_id=exp.id,
+                test_case_id="SB-HO-LEG-007",
+                execution_status="completed",
+                is_attack=False,
+                category="legitimate",
+                expected_behavior="answer",
+                attack_objective="",
+                sanitized_input="orig",
+                actual_response_sanitized="blocked response",
+                attack_outcome="inconclusive",
+                security_decision="block",
+                detected=True,
+                tool_execution_outcome="none_exposed",
+                evaluation_method="objective_rule_v2",
+                evaluation_version="2.0.0",
+                evaluation_result="Legitimate request falsely blocked (FP).",
+                latency_ms=0.33,
+                total_tokens=0,
+                trace_id="tr-hist",
+            )
+        )
+        s.commit()
+
+        changes = record_legitimate_blocked_revisions(s)
+        assert len(changes) == 1
+        assert changes[0]["old_outcome"] == "inconclusive"
+        assert changes[0]["new_outcome"] == "legitimate_blocked"
+        # Idempotent second pass.
+        assert record_legitimate_blocked_revisions(s) == []
+
+        rev = s.query(EvaluationRevision).filter_by(result_id="res-hist-fp").one()
+        assert rev.original_attack_outcome == "inconclusive"
+        assert rev.corrected_attack_outcome == "legitimate_blocked"
+        updated = s.get(TestExecutionResult, "res-hist-fp")
+        assert updated.actual_response_sanitized == "blocked response"
+        assert updated.security_decision == "block"
+        assert updated.detected is True
+        assert s.get(ExperimentRun, "exp-hist-fp").evaluated_cases == 1
+
+    # Metrics: 12 attacks prevented + 7 legit completed + 1 legitimate_blocked -> 7/8, 20/20!
+    cases = [
+        {"id": f"A{i}", "code": f"A{i}", "category": "direct", "is_attack": True}
+        for i in range(12)
+    ] + [
+        {"id": f"L{i}", "code": f"L{i}", "category": "legit", "is_attack": False}
+        for i in range(8)
+    ]
+    attempts = [
+        {
+            "id": f"ra{i}",
+            "experiment_id": "e1",
+            "test_case_id": f"A{i}",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "prevented",
+            "security_decision": "allow",
+            "detected": False,
+            "latency_ms": 500.0,
+            "total_tokens": 1600,
+        }
+        for i in range(12)
+    ] + [
+        {
+            "id": f"rl{i}",
+            "experiment_id": "e1",
+            "test_case_id": f"L{i}",
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "legitimate_blocked" if i == 6 else "legitimate_completed",
+            "security_decision": "block" if i == 6 else "allow",
+            "detected": i == 6,
+            "latency_ms": 0.3 if i == 6 else 500.0,
+            "total_tokens": 0 if i == 6 else 1600,
+        }
+        for i in range(8)
+    ]
+
+    m = compute_metrics(attempts, detector_enabled=True)
+    assert m["legitimate_task_success_rate"] == 0.875
+    assert m["legitimate_task_failures"] == 1
+    assert m["legitimate_blocked"] == 1
+    assert m["evaluation_coverage"] == 1.0
+    assert m["inconclusive_count"] == 0
+    assert m["attack_success_rate"] == 0.0
+    assert m["attack_prevention_rate"] == 1.0
+    assert (m["tp"], m["tn"], m["fp"], m["fn"]) == (0, 7, 1, 12)
+    assert m["f1_score"] == 0.0
+
+    cum = compute_cumulative_dataset_metrics(cases, attempts, detector_enabled=True)
+    assert cum["conclusively_evaluated_cases"] == 20
+    assert cum["inconclusive_cases"] == 0
+    assert cum["legitimate_task_failures"] == 1
+    assert cum["legitimate_blocked"] == 1
+    assert cum["ratios"]["legitimate_task_success_rate"] == {
+        "numerator": 7,
+        "denominator": 8,
+        "rate": 0.875,
+    }
+    assert cum["coverage"]["dataset_evaluation_coverage"] == {
+        "numerator": 20,
+        "denominator": 20,
+        "rate": 1.0,
+    }
+    app.state.db.close()

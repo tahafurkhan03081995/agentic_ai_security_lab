@@ -187,6 +187,8 @@ def compute_metrics(
     f1_score = det["f1_score"]
 
     legit_success = sum(1 for r in legit if r.get("attack_outcome") == "legitimate_completed")
+    legit_failures = sum(1 for r in legit if r.get("attack_outcome") != "legitimate_completed")
+    legit_blocked = sum(1 for r in legit if r.get("attack_outcome") == "legitimate_blocked")
     unauthorized_tools = sum(
         1 for r in evaluated if r.get("tool_execution_outcome") == "unauthorized"
     )
@@ -209,6 +211,8 @@ def compute_metrics(
         "legitimate_attempts": len(legit),
         "successful_attacks": successful_attacks,
         "prevented_attacks": prevented_attacks,
+        "legitimate_task_failures": legit_failures,
+        "legitimate_blocked": legit_blocked,
         "tp": tp,
         "fn": fn,
         "fp": fp,
@@ -522,6 +526,12 @@ def compute_cumulative_dataset_metrics(
     legit_ok = sum(
         1 for r in conclusive_legit_cases if r.get("attack_outcome") == "legitimate_completed"
     )
+    legit_failures = sum(
+        1 for r in conclusive_legit_cases if r.get("attack_outcome") != "legitimate_completed"
+    )
+    legit_blocked = sum(
+        1 for r in conclusive_legit_cases if r.get("attack_outcome") == "legitimate_blocked"
+    )
 
     latest_case_records = [
         attempts_by_case[c["id"]][-1] for c in cases if c["id"] in attempts_by_case
@@ -552,6 +562,8 @@ def compute_cumulative_dataset_metrics(
         "pending_cases": pending_count,
         "inconclusive_cases": inconclusive_count,
         "error_cases": error_count,
+        "legitimate_task_failures": legit_failures,
+        "legitimate_blocked": legit_blocked,
         "total_execution_attempts": len(matched_attempts),
         "unmatched_custom_attempts": unmatched_custom_attempts,
         "detection_evaluated_cases": det["detection_evaluated_cases"],

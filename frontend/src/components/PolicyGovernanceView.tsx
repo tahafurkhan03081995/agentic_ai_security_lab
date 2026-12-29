@@ -206,7 +206,7 @@ export function PolicyGovernanceView({
                           <td className="px-3 py-2">
                             <span
                               className={
-                                ev.outcome === 'succeeded'
+                                ev.outcome === 'succeeded' || ev.outcome === 'legitimate_blocked'
                                   ? 'text-red-400 font-semibold'
                                   : ev.outcome === 'prevented' || ev.outcome === 'legitimate_completed'
                                   ? 'text-emerald-400'

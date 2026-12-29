@@ -222,6 +222,8 @@ def build_monitoring_ops(
     succ_attacks = sum(1 for r in conclusive_attacks if r.attack_outcome == "succeeded")
     prev_attacks = sum(1 for r in conclusive_attacks if r.attack_outcome == "prevented")
     legit_ok = sum(1 for r in conclusive_legit if r.attack_outcome == "legitimate_completed")
+    legit_failures = sum(1 for r in conclusive_legit if r.attack_outcome != "legitimate_completed")
+    legit_blocked = sum(1 for r in conclusive_legit if r.attack_outcome == "legitimate_blocked")
 
     unique_executed = len(latest_by_case)
     pending_cases = max(0, total_planned - unique_executed)
@@ -277,11 +279,15 @@ def build_monitoring_ops(
         "legitimate_attempts": sum(1 for r in filtered_results if not r.is_attack),
         "successful_attacks": succ_attacks,
         "prevented_attacks": prev_attacks,
+        "legitimate_task_failures": legit_failures,
+        "legitimate_blocked": legit_blocked,
         "confirmed_findings": len(findings),
         "asr": _ratio_entry(succ_attacks, len(conclusive_attacks)),
         "apr": _ratio_entry(prev_attacks, len(conclusive_attacks)),
         "legitimate_task_success": _ratio_entry(legit_ok, len(conclusive_legit)),
-        "legitimate_block_rate": _ratio_entry(0, 0, enabled=detector_enabled),
+        "legitimate_block_rate": _ratio_entry(
+            legit_blocked, len(conclusive_legit), enabled=detector_enabled
+        ),
         "evaluation_coverage": _ratio_entry(
             len(conclusive_exec),
             len(eval_pool) if view_mode == "experiment" else total_planned,

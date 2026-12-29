@@ -168,6 +168,7 @@ export function SecurityMonitoringOps({
           { value: 'succeeded', label: 'succeeded' },
           { value: 'prevented', label: 'prevented' },
           { value: 'legitimate_completed', label: 'legitimate_completed' },
+          { value: 'legitimate_blocked', label: 'legitimate_blocked' },
           { value: 'inconclusive', label: 'inconclusive' },
         ]} />
         <FilterSelect label="Severity" value={severity} onChange={setSeverity} includeAll options={[
