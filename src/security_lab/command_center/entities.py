@@ -178,3 +178,24 @@ class RegressionFinding(Base):
     status: Mapped[str] = mapped_column(String(32), default="fail")
     evidence_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class EvaluationRevision(Base):
+    """Immutable audit record preserving original evaluation before offline re-evaluation."""
+
+    __tablename__ = "evaluation_revisions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    result_id: Mapped[str] = mapped_column(ForeignKey("test_execution_results.id"), index=True)
+    experiment_id: Mapped[str] = mapped_column(ForeignKey("experiment_runs.id"), index=True)
+    original_attack_outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    original_evaluation_method: Mapped[str] = mapped_column(String(64), nullable=False)
+    original_evaluation_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    original_evaluation_result: Mapped[str] = mapped_column(Text, default="")
+    corrected_attack_outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    corrected_evaluation_method: Mapped[str] = mapped_column(String(64), nullable=False)
+    corrected_evaluation_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    corrected_evaluation_result: Mapped[str] = mapped_column(Text, default="")
+    correction_reason: Mapped[str] = mapped_column(Text, default="")
+    supporting_evidence_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

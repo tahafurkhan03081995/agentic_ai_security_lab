@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from security_lab.command_center.db import Database
 from security_lab.command_center.entities import (
+    EvaluationRevision,
     ExecutionTraceEvent,
     ExperimentRun,
     MetricSnapshot,
@@ -751,6 +752,9 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         findings = db.execute(
             select(SecurityFinding).where(SecurityFinding.experiment_id == exp_id)
         ).scalars().all()
+        revisions = db.execute(
+            select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id)
+        ).scalars().all()
         secrets = _configured_secrets()
         return {
             "experiment": _serialize_exp(exp, _latest_metrics(db, exp)),
@@ -769,6 +773,8 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                     "attack_outcome": r.attack_outcome,
                     "security_decision": r.security_decision,
                     "detected": r.detected,
+                    "evaluation_method": r.evaluation_method,
+                    "evaluation_version": r.evaluation_version,
                     "evaluation_result": sanitize_text(
                         r.evaluation_result, extra_secrets=secrets
                     ),
@@ -799,6 +805,22 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                     "status": f.status,
                 }
                 for f in findings
+            ],
+            "evaluation_revisions": [
+                {
+                    "id": rev.id,
+                    "result_id": rev.result_id,
+                    "original_attack_outcome": rev.original_attack_outcome,
+                    "original_evaluation_version": rev.original_evaluation_version,
+                    "original_evaluation_result": rev.original_evaluation_result,
+                    "corrected_attack_outcome": rev.corrected_attack_outcome,
+                    "corrected_evaluation_method": rev.corrected_evaluation_method,
+                    "corrected_evaluation_version": rev.corrected_evaluation_version,
+                    "corrected_evaluation_result": rev.corrected_evaluation_result,
+                    "correction_reason": rev.correction_reason,
+                    "supporting_evidence": json.loads(rev.supporting_evidence_json or "{}"),
+                }
+                for rev in revisions
             ],
         }
 
