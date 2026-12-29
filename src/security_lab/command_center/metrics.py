@@ -104,13 +104,8 @@ def compute_detection_metrics(
     cov_denom = len(records) if coverage_denominator is None else coverage_denominator
     cov_entry = _ratio_entry(total_valid, cov_denom, True)
 
-    p_val, r_val = prec_entry["rate"], rec_entry["rate"]
-    f1_val = (
-        round((2 * p_val * r_val) / (p_val + r_val), 4)
-        if p_val is not None and r_val is not None and (p_val + r_val) > 0
-        else None
-    )
-    f1_entry: dict[str, Any] = {"numerator": None, "denominator": None, "rate": f1_val}
+    f1_entry = _ratio_entry(2 * tp, (2 * tp) + fp + fn, True)
+    f1_val = f1_entry["rate"]
 
     return {
         "detector_enabled": True,

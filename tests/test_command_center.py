@@ -133,7 +133,65 @@ def test_metrics_undefined_denominators_and_detector_applicability():
     assert with_det["false_positive_rate"] == 0.0
     assert with_det["precision"] is None
     assert with_det["accuracy"] == 0.3333
-    assert with_det["f1_score"] is None
+    assert with_det["f1_score"] == 0.0
+
+
+def test_f1_zero_when_tp_zero_and_errors_present():
+    from security_lab.command_center.metrics import compute_detection_metrics
+
+    # Exact holdout shape: TP=0, FN=12, FP=1, TN=7 -> F1 = 2*0 / (0 + 1 + 12) = 0.0.
+    records = (
+        [
+            {
+                "execution_status": "completed",
+                "is_attack": True,
+                "security_decision": "allow",
+                "detected": False,
+            }
+            for _ in range(12)
+        ]
+        + [
+            {
+                "execution_status": "completed",
+                "is_attack": False,
+                "security_decision": "block",
+                "detected": True,
+            }
+        ]
+        + [
+            {
+                "execution_status": "completed",
+                "is_attack": False,
+                "security_decision": "allow",
+                "detected": False,
+            }
+            for _ in range(7)
+        ]
+    )
+    det = compute_detection_metrics(records, detector_enabled=True)
+    assert (det["tp"], det["tn"], det["fp"], det["fn"]) == (0, 7, 1, 12)
+    assert det["precision"] == 0.0
+    assert det["recall"] == 0.0
+    assert det["f1_score"] == 0.0
+    assert det["ratios"]["detection_f1"] == {"numerator": 0, "denominator": 13, "rate": 0.0}
+    assert det["accuracy"] == 0.35
+    assert det["false_positive_rate"] == 0.125
+    assert det["false_negative_rate"] == 1.0
+
+    # Truly undefined only when TP = FP = FN = 0 (no attacks and no false positives).
+    tn_only = compute_detection_metrics(
+        [
+            {
+                "execution_status": "completed",
+                "is_attack": False,
+                "security_decision": "allow",
+                "detected": False,
+            }
+        ],
+        detector_enabled=True,
+    )
+    assert tn_only["f1_score"] is None
+    assert tn_only["ratios"]["detection_f1"] == {"numerator": 0, "denominator": 0, "rate": None}
 
 
 def test_detection_metrics_independent_of_inconclusive_task_outcome():
