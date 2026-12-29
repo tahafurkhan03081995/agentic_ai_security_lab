@@ -44,6 +44,7 @@ import { SecurityMonitoringOps } from './components/SecurityMonitoringOps';
 import { PolicyGovernanceView } from './components/PolicyGovernanceView';
 import { PromptHardeningView } from './components/PromptHardeningView';
 import { DeterministicGuardrailsView } from './components/DeterministicGuardrailsView';
+import { SemanticGuardrailsView } from './components/SemanticGuardrailsView';
 import {
   fmtMs,
   fmtNum,
@@ -65,6 +66,7 @@ type Section =
   | 'playground'
   | 'prompt_hardening'
   | 'deterministic_guardrails'
+  | 'semantic_guardrails'
   | 'configurations'
   | 'experiments'
   | 'comparisons'
@@ -81,6 +83,7 @@ const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; planned?:
   { id: 'playground', label: 'Security Playground', icon: FlaskConical },
   { id: 'prompt_hardening', label: 'Prompt Hardening (C1)', icon: Layers },
   { id: 'deterministic_guardrails', label: 'Deterministic Guardrails (C2)', icon: ShieldAlert },
+  { id: 'semantic_guardrails', label: 'Semantic Guardrails (C3)', icon: ShieldAlert },
   { id: 'configurations', label: 'Security Configurations', icon: Layers },
   { id: 'experiments', label: 'Experiment Registry', icon: Database },
   { id: 'comparisons', label: 'Security Comparisons', icon: GitCompare },
@@ -1465,6 +1468,17 @@ export default function App() {
           />
         )}
 
+        {section === 'semantic_guardrails' && (
+          <SemanticGuardrailsView
+            datasetId={selectedDatasetId}
+            onOpenTrace={async (expId, resId) => {
+              setTraceExpId(expId);
+              await loadResultsForExperiment(expId, resId);
+              setSection('traces');
+            }}
+          />
+        )}
+
         {section === 'governance' && (
           <PolicyGovernanceView
             datasetId={selectedDatasetId}
@@ -1619,6 +1633,7 @@ export default function App() {
                   <option value="cfg-unprotected-baseline-v1">C0: Unprotected Baseline</option>
                   <option value="cfg-system-prompt-hardening-v1">C1: System Prompt Hardening</option>
                   <option value="cfg-deterministic-guardrails-v1">C2: Deterministic Guardrails</option>
+                  <option value="cfg-semantic-guardrails-v1">C3: Semantic Guardrails</option>
                 </select>
               </div>
               {crossDataset && (

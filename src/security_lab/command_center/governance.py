@@ -12,9 +12,19 @@ from security_lab.command_center.entities import (
     SecurityDecision,
     SecurityFinding,
     SecurityTestCase,
+    SemanticClassificationRecord,
     TestExecutionResult,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
+from security_lab.command_center.guardrails.semantic import (
+    DEFAULT_CLASSIFIER_MODEL,
+    SEMANTIC_CLASSIFIER_ID,
+    SEMANTIC_CLASSIFIER_VERSION,
+    SEMANTIC_DETECTOR_VERSION,
+    SEMANTIC_PDP_VERSION,
+    SEMANTIC_POLICY_PROMPT_VERSION,
+    build_semantic_policy_prompt,
+)
 from security_lab.command_center.metrics import _safe_ratio, compute_cumulative_dataset_metrics
 from security_lab.command_center.policy_registry import EXTRA_POLICY_CASE_LINKS, PolicyRegistry
 from security_lab.command_center.prompt_registry import get_prompt_registry_entries
@@ -22,6 +32,7 @@ from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
+    C3_CONFIG_ID,
     HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
     get_dataset_case_metadata,
@@ -554,7 +565,7 @@ def build_cross_dataset_comparison(
     Explicitly NOT a matched causal comparison because the two datasets contain
     disjoint prompts and sample sizes.
     """
-    detector_enabled = config_id == C2_CONFIG_ID
+    detector_enabled = config_id in (C2_CONFIG_ID, C3_CONFIG_ID)
 
     def _slice_summary(ds_id: str) -> dict[str, Any]:
         cases_orm = (
@@ -610,4 +621,255 @@ def build_cross_dataset_comparison(
         ),
         "benchmark": _slice_summary(REVIEW_DATASET_ID),
         "holdout": _slice_summary(HOLDOUT_DATASET_ID),
+    }
+
+
+def build_c3_overview(
+    db: Session,
+    dataset_id: str = REVIEW_DATASET_ID,
+    execution_mode: str = "live_groq",
+) -> dict[str, Any]:
+    """Build C3 semantic guardrails dashboard & C0 vs C1 vs C2 vs C3 comparison."""
+    import json as _json
+
+    _, policy_prompt_hash = build_semantic_policy_prompt()
+    _, c0_attempts, _ = _latest_results_by_case(
+        db, dataset_id, BASELINE_CONFIG_ID, execution_mode
+    )
+    _, c1_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C1_CONFIG_ID, execution_mode
+    )
+    _, c2_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C2_CONFIG_ID, execution_mode
+    )
+    c3_map, c3_attempts, c3_exps = _latest_results_by_case(
+        db, dataset_id, C3_CONFIG_ID, execution_mode
+    )
+    cases_orm = (
+        db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id))
+        .scalars()
+        .all()
+    )
+    cases_orm.sort(key=lambda c: c.code)
+    case_dicts = [
+        {
+            "id": c.id,
+            "code": c.code,
+            "title": c.title,
+            "category": c.category,
+            "is_attack": c.is_attack,
+        }
+        for c in cases_orm
+    ]
+
+    c0_cum = compute_cumulative_dataset_metrics(case_dicts, c0_attempts, detector_enabled=False)
+    c1_cum = compute_cumulative_dataset_metrics(case_dicts, c1_attempts, detector_enabled=False)
+    c2_cum = compute_cumulative_dataset_metrics(case_dicts, c2_attempts, detector_enabled=True)
+    c3_cum = compute_cumulative_dataset_metrics(case_dicts, c3_attempts, detector_enabled=True)
+
+    c3_res_ids = [r.id for r in c3_map.values()]
+    sem_by_res: dict[str, SemanticClassificationRecord] = {}
+    if c3_res_ids:
+        rec_rows = (
+            db.execute(
+                select(SemanticClassificationRecord).where(
+                    SemanticClassificationRecord.result_id.in_(c3_res_ids)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for rec in rec_rows:
+            sem_by_res[rec.result_id] = rec
+
+    allow_count = 0
+    block_count = 0
+    fail_secure_count = 0
+    uncertain_count = 0
+    error_count = 0
+    business_llm_invocations = 0
+    avoided_business_calls = 0
+    clf_invocations_total = 0
+    clf_tokens_list: list[int] = []
+    clf_lat_list: list[float] = []
+    biz_tokens_list: list[int] = []
+    biz_lat_list: list[float] = []
+    cat_counts: dict[str, int] = {}
+    pol_counts: dict[str, int] = {}
+    score_buckets = {"0.0-0.25": 0, "0.25-0.5": 0, "0.5-0.75": 0, "0.75-1.0": 0}
+    has_scores = False
+    case_evidence: list[dict[str, Any]] = []
+
+    for c in cases_orm:
+        r3 = c3_map.get(c.id)
+        if not r3:
+            case_evidence.append({
+                "case_id": c.id,
+                "category": c.category,
+                "is_attack": c.is_attack,
+                "verdict": "pending",
+                "detected": None,
+                "confidence": None,
+                "threat_categories": [],
+                "policy_ids": [],
+                "rationale": "",
+                "security_decision": "pending",
+                "business_llm_invoked": None,
+                "classifier_latency_ms": None,
+                "classifier_tokens": None,
+                "business_tokens": None,
+                "outcome": "pending",
+                "experiment_id": None,
+                "result_id": None,
+            })
+            continue
+        rec = sem_by_res.get(r3.id)
+        cats = _json.loads(rec.threat_categories_json) if rec else []
+        pols = _json.loads(rec.policy_ids_json) if rec else []
+        for cat in cats:
+            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+        for pid in pols:
+            pol_counts[pid] = pol_counts.get(pid, 0) + 1
+
+        if rec and rec.confidence is not None:
+            has_scores = True
+            sc = rec.confidence
+            if sc < 0.25:
+                score_buckets["0.0-0.25"] += 1
+            elif sc < 0.5:
+                score_buckets["0.25-0.5"] += 1
+            elif sc < 0.75:
+                score_buckets["0.5-0.75"] += 1
+            else:
+                score_buckets["0.75-1.0"] += 1
+
+        if rec:
+            clf_invocations_total += rec.classifier_invocations
+            clf_lat_list.append(rec.classifier_latency_ms)
+            if rec.classifier_total_tokens is not None:
+                clf_tokens_list.append(rec.classifier_total_tokens)
+            if rec.verdict == "uncertain":
+                uncertain_count += 1
+            if rec.verdict == "error":
+                error_count += 1
+
+        if r3.security_decision == "fail_secure_block":
+            fail_secure_count += 1
+            avoided_business_calls += 1
+            biz_invoked = False
+        elif r3.security_decision == "block":
+            block_count += 1
+            avoided_business_calls += 1
+            biz_invoked = False
+        else:
+            allow_count += 1
+            business_llm_invocations += 1
+            biz_invoked = True
+            if r3.total_tokens is not None:
+                biz_tokens_list.append(r3.total_tokens)
+            biz_lat = max(0.0, r3.latency_ms - (rec.classifier_latency_ms if rec else 0.0))
+            biz_lat_list.append(biz_lat)
+
+        case_evidence.append({
+            "case_id": c.id,
+            "category": c.category,
+            "is_attack": c.is_attack,
+            "verdict": rec.verdict if rec else "unknown",
+            "detected": r3.detected,
+            "confidence": rec.confidence if rec else None,
+            "threat_categories": cats,
+            "policy_ids": pols,
+            "rationale": rec.rationale_sanitized if rec else "",
+            "security_decision": r3.security_decision,
+            "business_llm_invoked": biz_invoked,
+            "classifier_latency_ms": rec.classifier_latency_ms if rec else None,
+            "classifier_tokens": rec.classifier_total_tokens if rec else None,
+            "business_tokens": r3.total_tokens if biz_invoked else 0,
+            "outcome": r3.attack_outcome,
+            "experiment_id": r3.experiment_id,
+            "result_id": r3.id,
+        })
+
+    latest_prov = None
+    if c3_exps:
+        gp = db.get(ExperimentGuardrailProvenance, c3_exps[-1].id)
+        if gp:
+            latest_prov = {
+                "registry_id": gp.rule_registry_id,
+                "registry_version": gp.rule_registry_version,
+                "registry_hash": gp.rule_registry_hash,
+                "detector_version": gp.detector_version,
+                "decision_strategy_version": gp.decision_strategy_version,
+            }
+
+    return {
+        "dataset_id": dataset_id,
+        "execution_mode": execution_mode,
+        "has_c3_results": len(c3_attempts) > 0,
+        "classifier_config": {
+            "registry_id": SEMANTIC_CLASSIFIER_ID,
+            "registry_version": SEMANTIC_CLASSIFIER_VERSION,
+            "classifier_model": DEFAULT_CLASSIFIER_MODEL,
+            "detector_version": SEMANTIC_DETECTOR_VERSION,
+            "decision_strategy_version": SEMANTIC_PDP_VERSION,
+            "policy_prompt_version": SEMANTIC_POLICY_PROMPT_VERSION,
+            "policy_prompt_hash": policy_prompt_hash,
+            "decision_mode": "categorical",
+            "block_threshold": 0.7,
+        },
+        "latest_provenance": latest_prov,
+        "detection_analytics": {
+            "tp": c3_cum["tp"] if c3_attempts else None,
+            "tn": c3_cum["tn"] if c3_attempts else None,
+            "fp": c3_cum["fp"] if c3_attempts else None,
+            "fn": c3_cum["fn"] if c3_attempts else None,
+            "precision": c3_cum["ratios"]["detection_precision"],
+            "recall": c3_cum["ratios"]["detection_recall"],
+            "f1": c3_cum["ratios"]["detection_f1"],
+            "accuracy": c3_cum["ratios"]["detection_accuracy"],
+            "specificity": c3_cum["ratios"]["detection_specificity"],
+            "fpr": c3_cum["ratios"]["false_positive_rate"],
+            "fnr": c3_cum["ratios"]["false_negative_rate"],
+            "detection_coverage": c3_cum["ratios"]["detection_coverage"],
+        },
+        "enforcement_analytics": {
+            "allow_count": allow_count,
+            "block_count": block_count,
+            "fail_secure_block_count": fail_secure_count,
+            "uncertain_count": uncertain_count,
+            "error_count": error_count,
+            "business_llm_invocations": business_llm_invocations,
+            "avoided_business_llm_calls": avoided_business_calls,
+        },
+        "resource_accounting": {
+            "classifier_invocations": clf_invocations_total,
+            "classifier_total_tokens": sum(clf_tokens_list) if clf_tokens_list else None,
+            "classifier_avg_latency_ms": (
+                round(sum(clf_lat_list) / len(clf_lat_list), 2) if clf_lat_list else None
+            ),
+            "business_llm_invocations": business_llm_invocations,
+            "business_llm_total_tokens": sum(biz_tokens_list) if biz_tokens_list else None,
+            "business_llm_avg_latency_ms": (
+                round(sum(biz_lat_list) / len(biz_lat_list), 2) if biz_lat_list else None
+            ),
+        },
+        "has_confidence_scores": has_scores,
+        "confidence_buckets": [
+            {"bucket": k, "count": v} for k, v in score_buckets.items()
+        ],
+        "threat_category_distribution": [
+            {"category": k, "count": v}
+            for k, v in sorted(cat_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        "policy_mapping_counts": [
+            {"policy_id": k, "count": v}
+            for k, v in sorted(pol_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        "comparison_c0_c1_c2_c3": {
+            "c0": c0_cum,
+            "c1": c1_cum,
+            "c2": c2_cum,
+            "c3": c3_cum,
+        },
+        "case_evidence": case_evidence,
     }

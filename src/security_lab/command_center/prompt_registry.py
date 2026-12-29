@@ -5,7 +5,12 @@ import json
 from typing import Any
 
 from security_lab.command_center.policy_registry import PolicyRegistry
-from security_lab.command_center.seed import BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID
+from security_lab.command_center.seed import (
+    BASELINE_CONFIG_ID,
+    C1_CONFIG_ID,
+    C2_CONFIG_ID,
+    C3_CONFIG_ID,
+)
 from security_lab.prompts import SYSTEM_PROMPT
 
 PROMPT_C0_ID = "prompt-c0-baseline"
@@ -68,7 +73,7 @@ def build_system_message_for_config(
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Return (system_message, prompt_provenance) for C0 or C1."""
     reg = registry or PolicyRegistry()
-    if config_id in (BASELINE_CONFIG_ID, C2_CONFIG_ID):
+    if config_id in (BASELINE_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
         instructions = SYSTEM_PROMPT
         provenance = {
             "prompt_id": PROMPT_C0_ID,

@@ -623,11 +623,12 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     assert len(cases) == 10
 
     configs = client.get("/api/configurations").json()
-    assert len(configs) == 3
+    assert len(configs) == 4
     assert {c["config_type"] for c in configs} == {
         "unprotected_baseline",
         "system_prompt_hardening",
         "deterministic_guardrails",
+        "semantic_guardrails",
     }
 
     batch = client.post(
@@ -839,7 +840,8 @@ def test_taxonomy_planned_config_rejection_and_run_types(tmp_path: Path):
     assert profiles["C0"]["executable"] is True
     assert profiles["C1"]["executable"] is True
     assert profiles["C2"]["executable"] is True
-    assert all(profiles[k]["executable"] is False for k in ("C3", "C4", "C5"))
+    assert profiles["C3"]["executable"] is True
+    assert all(profiles[k]["executable"] is False for k in ("C4", "C5"))
 
     # Planned configurations cannot execute (single or batch).
     r_single = client.post(

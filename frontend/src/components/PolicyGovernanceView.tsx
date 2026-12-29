@@ -77,6 +77,7 @@ export function PolicyGovernanceView({
           <option value="cfg-unprotected-baseline-v1">C0: Unprotected Baseline</option>
           <option value="cfg-system-prompt-hardening-v1">C1: System Prompt Hardening</option>
           <option value="cfg-deterministic-guardrails-v1">C2: Deterministic Guardrails</option>
+          <option value="cfg-semantic-guardrails-v1">C3: Semantic Guardrails</option>
         </select>
       </div>
 

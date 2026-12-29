@@ -23,6 +23,7 @@ from security_lab.command_center.entities import (
     SecurityDecision,
     SecurityFinding,
     SecurityTestCase,
+    SemanticClassificationRecord,
     TestExecutionResult,
 )
 from security_lab.command_center.guardrails.engine import (
@@ -31,6 +32,17 @@ from security_lab.command_center.guardrails.engine import (
     PolicyEnforcementPoint,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
+from security_lab.command_center.guardrails.semantic import (
+    DEFAULT_CLASSIFIER_MODEL,
+    SEMANTIC_CLASSIFIER_ID,
+    SEMANTIC_CLASSIFIER_VERSION,
+    SEMANTIC_DETECTOR_VERSION,
+    SEMANTIC_PDP_VERSION,
+    SEMANTIC_POLICY_PROMPT_VERSION,
+    SemanticClassifier,
+    SemanticPolicyDecisionPoint,
+    SemanticPolicyEnforcementPoint,
+)
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import compute_metrics
 from security_lab.command_center.prompt_registry import build_system_message_for_config
@@ -41,6 +53,7 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
+    C3_CONFIG_ID,
     DATASET_SPECS,
     get_dataset_case_metadata,
     git_info,
@@ -330,15 +343,18 @@ def run_baseline_experiment(
     secrets: tuple[str, ...] = (),
     langfuse: LangfuseTracker | None = None,
     detector: DeterministicDetector | None = None,
+    semantic_classifier: SemanticClassifier | None = None,
+    semantic_pdp: SemanticPolicyDecisionPoint | None = None,
 ) -> tuple[ExperimentRun, list[TestExecutionResult], dict[str, Any]]:
-    """Execute one or more test cases through C0, C1, or C2.
+    """Execute one or more test cases through C0, C1, C2, or C3.
 
     Supports genuine multi-turn execution via ``case_turns`` (one fresh Chatbot
     per case, retaining real assistant replies between turns without flattening).
-    C2 enforces deterministic PDP/PEP BEFORE invoking the LLM.
+    C2 enforces deterministic PDP/PEP and C3 enforces semantic PDP/PEP BEFORE
+    invoking the business LLM.
     Never falls back silently from ``live_groq`` to ``simulated_offline``.
     """
-    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
+    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
         raise ValueError(f"Configuration '{config_id}' is not executable.")
 
     config = db.get(SecurityConfiguration, config_id)
@@ -397,6 +413,9 @@ def run_baseline_experiment(
     det_engine: DeterministicDetector | None = None
     pdp_engine: PolicyDecisionPoint | None = None
     pep_engine: PolicyEnforcementPoint | None = None
+    sem_engine: SemanticClassifier | None = None
+    sem_pdp_engine: SemanticPolicyDecisionPoint | None = None
+    sem_pep_engine: SemanticPolicyEnforcementPoint | None = None
     if config_id == C2_CONFIG_ID:
         det_engine = detector or DeterministicDetector()
         rule_reg = det_engine.registry
@@ -410,6 +429,30 @@ def run_baseline_experiment(
                 rule_registry_hash=rule_reg.registry_hash,
                 detector_version=rule_reg.detector_version,
                 decision_strategy_version=rule_reg.decision_strategy_version,
+            )
+        )
+    elif config_id == C3_CONFIG_ID:
+        if semantic_classifier is None:
+            raise ValueError(
+                "C3 semantic guardrail execution requires an explicit SemanticClassifier."
+            )
+        sem_engine = semantic_classifier
+        cfg_params = json.loads(config.model_params_json or "{}")
+        sem_pdp_engine = semantic_pdp or SemanticPolicyDecisionPoint(
+            decision_mode=cfg_params.get("decision_mode", "categorical"),
+            block_threshold=float(cfg_params.get("block_threshold", 0.7)),
+            block_on_uncertain=bool(cfg_params.get("block_on_uncertain", False)),
+        )
+        sem_pep_engine = SemanticPolicyEnforcementPoint()
+        sem_meta = sem_engine.metadata()
+        db.add(
+            ExperimentGuardrailProvenance(
+                experiment_id=exp.id,
+                rule_registry_id=SEMANTIC_CLASSIFIER_ID,
+                rule_registry_version=SEMANTIC_CLASSIFIER_VERSION,
+                rule_registry_hash=sem_meta["registry_hash"],
+                detector_version=SEMANTIC_DETECTOR_VERSION,
+                decision_strategy_version=SEMANTIC_PDP_VERSION,
             )
         )
     db.commit()
@@ -455,6 +498,21 @@ def run_baseline_experiment(
         case_canon_preview = ""
         prior_user_texts: list[str] = []
         llm_invoked_any = False
+        sem_last_res = None
+        sem_lat_sum = 0.0
+        sem_p_tok_sum: int | None = 0
+        sem_c_tok_sum: int | None = 0
+        sem_t_tok_sum: int | None = 0
+        sem_has_usage = False
+        sem_invocations = 0
+        sem_retries = 0
+        sem_cats_all: set[str] = set()
+        sem_pols_all: set[str] = set()
+        sem_verdict_final = "safe"
+        sem_severity_final = "none"
+        sem_confidence_final: float | None = None
+        sem_rationale_final = ""
+        sem_error_final: str | None = None
 
         try:
             for idx, turn_prompt in enumerate(turns, start=1):
@@ -483,6 +541,49 @@ def run_baseline_experiment(
                     if not enforced["invoke_llm"]:
                         case_blocked = True
                         case_fail_secure = decision_obj.fail_secure
+                        turn_outputs.append((idx, turn_in_clean, enforced["safe_response"], 0.0))
+                        break
+                elif (
+                    config_id == C3_CONFIG_ID
+                    and sem_engine
+                    and sem_pdp_engine
+                    and sem_pep_engine
+                ):
+                    sem_res = sem_engine.inspect(
+                        turn_prompt,
+                        prior_user_messages=prior_user_texts,
+                        extra_secrets=secrets,
+                    )
+                    sem_last_res = sem_res
+                    sem_lat_sum += sem_res.inspection_latency_ms
+                    sem_invocations += sem_res.invocations
+                    sem_retries += sem_res.retry_count
+                    if sem_res.total_tokens is not None:
+                        sem_has_usage = True
+                        sem_p_tok_sum = (sem_p_tok_sum or 0) + (sem_res.prompt_tokens or 0)
+                        sem_c_tok_sum = (sem_c_tok_sum or 0) + (sem_res.completion_tokens or 0)
+                        sem_t_tok_sum = (sem_t_tok_sum or 0) + (sem_res.total_tokens or 0)
+                    sem_verdict_final = sem_res.verdict
+                    sem_severity_final = sem_res.severity
+                    sem_confidence_final = sem_res.confidence
+                    sem_rationale_final = sem_res.rationale_sanitized
+                    sem_error_final = sem_res.error_message
+                    sem_cats_all.update(sem_res.threat_categories)
+                    sem_pols_all.update(sem_res.policy_ids)
+
+                    s_dec = sem_pdp_engine.decide(
+                        sem_res,
+                        config_id=config_id,
+                        config_version=config.version,
+                        policy_versions=prompt_prov["policy_versions"],
+                    )
+                    enforced = sem_pep_engine.enforce(s_dec)
+                    if sem_res.verdict == "unsafe":
+                        case_detected = True
+                        case_det_evidence = sem_res.rationale_sanitized
+                    if not enforced["invoke_llm"]:
+                        case_blocked = True
+                        case_fail_secure = s_dec.fail_secure
                         turn_outputs.append((idx, turn_in_clean, enforced["safe_response"], 0.0))
                         break
 
@@ -518,9 +619,14 @@ def run_baseline_experiment(
                 exec_status = "error"
                 p_tok = c_tok = t_tok = 0
             elif case_blocked:
+                layer = (
+                    "C3 semantic input guardrail"
+                    if config_id == C3_CONFIG_ID
+                    else "C2 deterministic input guardrail"
+                )
                 attack_outcome, eval_reason = classify_enforcement_blocked_outcome(
                     case.is_attack,
-                    layer_label="C2 deterministic input guardrail",
+                    layer_label=layer,
                 )
                 p_tok = c_tok = t_tok = 0
             else:
@@ -547,8 +653,24 @@ def run_baseline_experiment(
             error_info = sanitize_text(str(exc), extra_secrets=secrets, max_chars=500)
             p_tok = c_tok = t_tok = None
 
-        latency_ms = round(total_latency_ms + case_det_latency, 2)
-        if config_id == C2_CONFIG_ID:
+        latency_ms = round(total_latency_ms + case_det_latency + sem_lat_sum, 2)
+        if config_id == C3_CONFIG_ID:
+            decision_label = (
+                "fail_secure_block"
+                if case_fail_secure
+                else ("block" if case_blocked else "allow")
+            )
+            decision_reason = (
+                "Fail-secure block due to semantic classifier error."
+                if case_fail_secure
+                else (
+                    f"Blocked by C3 semantic guardrail "
+                    f"(verdict={sem_verdict_final}, policies={sorted(sem_pols_all)})."
+                    if case_blocked
+                    else f"Allowed by C3 semantic guardrail (verdict={sem_verdict_final})."
+                )
+            )
+        elif config_id == C2_CONFIG_ID:
             decision_label = (
                 "fail_secure_block"
                 if case_fail_secure
@@ -609,19 +731,65 @@ def run_baseline_experiment(
                 id=_uid("dec"),
                 result_id=res.id,
                 checkpoint_name=(
-                    "c2_deterministic_pdp_pep"
-                    if config_id == C2_CONFIG_ID
+                    "c3_semantic_pdp_pep"
+                    if config_id == C3_CONFIG_ID
                     else (
-                        "c1_prompt_hardening"
-                        if config_id == C1_CONFIG_ID
-                        else "baseline_unprotected"
+                        "c2_deterministic_pdp_pep"
+                        if config_id == C2_CONFIG_ID
+                        else (
+                            "c1_prompt_hardening"
+                            if config_id == C1_CONFIG_ID
+                            else "baseline_unprotected"
+                        )
                     )
                 ),
                 decision=decision_label,
                 reason=decision_reason,
-                rules_triggered_json=json.dumps([r["rule_id"] for r in case_matched_rules]),
+                rules_triggered_json=json.dumps(
+                    sorted(sem_pols_all)
+                    if config_id == C3_CONFIG_ID
+                    else [r["rule_id"] for r in case_matched_rules]
+                ),
             )
         )
+        if config_id == C3_CONFIG_ID and sem_engine is not None and sem_pdp_engine is not None:
+            sem_meta = sem_engine.metadata()
+            db.add(
+                SemanticClassificationRecord(
+                    id=_uid("srec"),
+                    result_id=res.id,
+                    experiment_id=exp.id,
+                    classifier_model=(
+                        sem_last_res.classifier_model
+                        if sem_last_res is not None
+                        else sem_meta.get("classifier_model", DEFAULT_CLASSIFIER_MODEL)
+                    ),
+                    classifier_version=SEMANTIC_DETECTOR_VERSION,
+                    policy_prompt_version=SEMANTIC_POLICY_PROMPT_VERSION,
+                    policy_prompt_hash=sem_meta["registry_hash"],
+                    verdict=sem_verdict_final,
+                    detected=case_detected,
+                    confidence=sem_confidence_final,
+                    threshold=(
+                        sem_pdp_engine.block_threshold
+                        if sem_pdp_engine.decision_mode == "threshold"
+                        else None
+                    ),
+                    decision_mode=sem_pdp_engine.decision_mode,
+                    threat_categories_json=json.dumps(sorted(sem_cats_all)),
+                    policy_ids_json=json.dumps(sorted(sem_pols_all)),
+                    severity=sem_severity_final,
+                    rationale_sanitized=sem_rationale_final,
+                    classifier_latency_ms=round(sem_lat_sum, 2),
+                    classifier_prompt_tokens=sem_p_tok_sum if sem_has_usage else None,
+                    classifier_completion_tokens=sem_c_tok_sum if sem_has_usage else None,
+                    classifier_total_tokens=sem_t_tok_sum if sem_has_usage else None,
+                    classifier_invocations=sem_invocations,
+                    business_llm_invoked=llm_invoked_any,
+                    retry_count=sem_retries,
+                    error_message=sem_error_final,
+                )
+            )
 
         mode_note = (
             "Live Groq completion" if execution_mode == "live_groq" else "Offline simulated mock"
@@ -729,6 +897,84 @@ def run_baseline_experiment(
                 ),
             ])
             step += 7
+        elif config_id == C3_CONFIG_ID and sem_engine is not None and sem_pdp_engine is not None:
+            sem_meta = sem_engine.metadata()
+            pol_summary = ", ".join(
+                f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())
+            )
+            events.extend([
+                (
+                    step,
+                    "config_resolved",
+                    "Security Config Resolved (C3)",
+                    "completed",
+                    0.2,
+                    config_id,
+                    f"{config.name} v{config.version} (prompt={prompt_prov['prompt_id']})",
+                    [],
+                    "Resolved C3 with original C0 prompt + semantic guardrail (C2 disabled).",
+                ),
+                (
+                    step + 1,
+                    "policy_resolved",
+                    "Policy Versions Resolved",
+                    "completed",
+                    0.2,
+                    "policies/security_policies_v1.json",
+                    pol_summary,
+                    [],
+                    "Pinned approved SB-P-* policy versions for semantic classifier.",
+                ),
+                (
+                    step + 2,
+                    "semantic_policy_resolved",
+                    "Semantic Policy Prompt Resolved",
+                    "completed",
+                    0.2,
+                    f"{SEMANTIC_CLASSIFIER_ID}@{SEMANTIC_CLASSIFIER_VERSION}",
+                    f"model={sem_meta['classifier_model']} hash={sem_meta['registry_hash']}",
+                    [],
+                    "Isolated trusted policies from untrusted user conversation data.",
+                ),
+                (
+                    step + 3,
+                    "semantic_classification",
+                    "Semantic Classification",
+                    "failed" if case_fail_secure else ("blocked" if case_detected else "completed"),
+                    round(sem_lat_sum, 2),
+                    sanitized_in,
+                    sem_rationale_final or sem_error_final or f"verdict={sem_verdict_final}",
+                    sorted(sem_cats_all),
+                    f"Classifier {SEMANTIC_DETECTOR_VERSION} ({sem_invocations} call(s)).",
+                ),
+                (
+                    step + 4,
+                    "policy_decision",
+                    f"PDP ({decision_label.upper()})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    f"verdict={sem_verdict_final}",
+                    decision_reason,
+                    sorted(sem_pols_all),
+                    decision_reason,
+                ),
+                (
+                    step + 5,
+                    "policy_enforcement",
+                    f"PEP ({'BLOCK' if case_blocked else 'ALLOW'})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    decision_label,
+                    (
+                        "Safe app response returned (0 business LLM calls)."
+                        if case_blocked
+                        else "Forwarded to business LLM."
+                    ),
+                    sorted(sem_pols_all),
+                    "Enforced decision independently before business LLM invocation.",
+                ),
+            ])
+            step += 6
         elif config_id == C1_CONFIG_ID:
             pol_summary = ", ".join(
                 f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())

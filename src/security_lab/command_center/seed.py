@@ -47,6 +47,9 @@ C1_CONFIG_ID = "cfg-system-prompt-hardening-v1"
 C1_CONFIG_VERSION = "1.0.0"
 C2_CONFIG_ID = "cfg-deterministic-guardrails-v1"
 C2_CONFIG_VERSION = "1.0.0"
+C3_CONFIG_ID = "cfg-semantic-guardrails-v1"
+C3_CONFIG_VERSION = "1.0.0"
+C3_CLASSIFIER_MODEL = "openai/gpt-oss-safeguard-20b"
 
 
 def git_info(cwd: Path = ROOT) -> tuple[str, str]:
@@ -212,6 +215,29 @@ def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> 
             policy_version="1.0.0",
             git_commit=commit,
             enabled_controls_json=json.dumps(["deterministic_input_guardrail"]),
+            is_immutable=True,
+        ),
+        SecurityConfiguration(
+            id=C3_CONFIG_ID,
+            name="Semantic Guardrails",
+            version=C3_CONFIG_VERSION,
+            config_type="semantic_guardrails",
+            description=(
+                f"Policy-driven semantic input guardrail (C3) powered by {C3_CLASSIFIER_MODEL} "
+                f"with original C0 system prompt and business LLM {model_name}. "
+                "Deterministic guardrails are disabled for isolated evaluation."
+            ),
+            model_name=model_name,
+            model_params_json=json.dumps({
+                "temperature": 0.0,
+                "max_output_tokens": 512,
+                "classifier_model": C3_CLASSIFIER_MODEL,
+                "decision_mode": "categorical",
+                "block_threshold": 0.7,
+            }),
+            policy_version="1.0.0",
+            git_commit=commit,
+            enabled_controls_json=json.dumps(["semantic_input_guardrail"]),
             is_immutable=True,
         ),
     ]

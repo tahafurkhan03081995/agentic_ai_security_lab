@@ -26,15 +26,22 @@ from security_lab.command_center.entities import (
     SecurityDataset,
     SecurityFinding,
     SecurityTestCase,
+    SemanticClassificationRecord,
     TestExecutionResult,
 )
 from security_lab.command_center.governance import (
     build_c0_vs_c1_comparison,
     build_c2_overview,
+    build_c3_overview,
     build_cross_dataset_comparison,
     build_policy_governance_summary,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
+from security_lab.command_center.guardrails.semantic import (
+    DEFAULT_CLASSIFIER_MODEL,
+    GroqSemanticClient,
+    SemanticClassifier,
+)
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
@@ -51,6 +58,7 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
+    C3_CONFIG_ID,
     HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
     get_dataset_case_metadata,
@@ -168,10 +176,25 @@ def _prepare_live_client() -> tuple[GroqClient, dict[str, Any], tuple[str, ...]]
     return client, params, secrets
 
 
-def create_app(database_url: str | None = None, live_client_factory=None) -> FastAPI:
+def _prepare_semantic_classifier() -> tuple[SemanticClassifier, Any]:
+    """Build live Groq semantic classifier reusing configured API key & timeout."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    sem_client = GroqSemanticClient(settings, model=DEFAULT_CLASSIFIER_MODEL)
+    return SemanticClassifier(sem_client), sem_client
+
+
+def create_app(
+    database_url: str | None = None,
+    live_client_factory=None,
+    semantic_client_factory=None,
+) -> FastAPI:
     db_instance = Database(database_url=database_url)
     langfuse = LangfuseTracker()
     client_factory = live_client_factory or _prepare_live_client
+    sem_factory = semantic_client_factory or _prepare_semantic_classifier
     with db_instance.SessionLocal() as s:
         seed_baseline_data(s)
 
@@ -310,6 +333,14 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         execution_mode: ExecutionMode = "live_groq",
     ) -> dict[str, Any]:
         return build_c2_overview(db, dataset_id=dataset_id, execution_mode=execution_mode)
+
+    @app.get("/api/c3/overview")
+    def c3_overview(
+        db: DbSession,
+        dataset_id: str = REVIEW_DATASET_ID,
+        execution_mode: ExecutionMode = "live_groq",
+    ) -> dict[str, Any]:
+        return build_c3_overview(db, dataset_id=dataset_id, execution_mode=execution_mode)
 
     @app.get("/api/c1/overview")
     def c1_overview(
@@ -697,12 +728,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: C0, C1, C2."
+                    f"Executable configs: C0, C1, C2, C3."
                 ),
             )
         target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
@@ -757,6 +788,10 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         secrets = _configured_secrets()
         if req.execution_mode == "live_groq":
             live_client, model_params, secrets = client_factory()
+        sem_clf = None
+        sem_closable = None
+        if req.config_id == C3_CONFIG_ID:
+            sem_clf, sem_closable = sem_factory()
 
         try:
             exp, results, metrics = run_baseline_experiment(
@@ -773,10 +808,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 case_oracles=case_oracles,
                 secrets=secrets,
                 langfuse=langfuse,
+                semantic_classifier=sem_clf,
             )
         finally:
             if live_client is not None and hasattr(live_client, "close"):
                 live_client.close()
+            if sem_closable is not None and hasattr(sem_closable, "close"):
+                sem_closable.close()
 
         res = results[0]
         return {
@@ -804,12 +842,12 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/batch")
     def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID):
+        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: C0, C1, C2."
+                    f"Executable configs: C0, C1, C2, C3."
                 ),
             )
         if req.execution_mode == "live_groq" and not req.confirm_live:
@@ -833,6 +871,10 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         secrets = _configured_secrets()
         if req.execution_mode == "live_groq":
             live_client, model_params, secrets = client_factory()
+        sem_clf = None
+        sem_closable = None
+        if req.config_id == C3_CONFIG_ID:
+            sem_clf, sem_closable = sem_factory()
 
         try:
             exp, _, metrics = run_baseline_experiment(
@@ -849,10 +891,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 case_oracles=case_oracles,
                 secrets=secrets,
                 langfuse=langfuse,
+                semantic_classifier=sem_clf,
             )
         finally:
             if live_client is not None and hasattr(live_client, "close"):
                 live_client.close()
+            if sem_closable is not None and hasattr(sem_closable, "close"):
+                sem_closable.close()
 
         return {"experiment": _serialize_exp(exp, metrics)}
 
@@ -896,6 +941,14 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         revisions = db.execute(
             select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id)
         ).scalars().all()
+        sem_recs = {
+            rec.result_id: rec
+            for rec in db.execute(
+                select(SemanticClassificationRecord).where(
+                    SemanticClassificationRecord.experiment_id == exp_id
+                )
+            ).scalars().all()
+        }
         prov = db.get(ExperimentPromptProvenance, exp_id)
         g_prov = db.get(ExperimentGuardrailProvenance, exp_id)
         secrets = _configured_secrets()
@@ -950,6 +1003,25 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                     "error_info": (
                         sanitize_text(r.error_info, extra_secrets=secrets)
                         if r.error_info
+                        else None
+                    ),
+                    "semantic_classification": (
+                        {
+                            "classifier_model": sem_recs[r.id].classifier_model,
+                            "classifier_version": sem_recs[r.id].classifier_version,
+                            "verdict": sem_recs[r.id].verdict,
+                            "confidence": sem_recs[r.id].confidence,
+                            "threat_categories": json.loads(
+                                sem_recs[r.id].threat_categories_json or "[]"
+                            ),
+                            "policy_ids": json.loads(sem_recs[r.id].policy_ids_json or "[]"),
+                            "severity": sem_recs[r.id].severity,
+                            "rationale": sem_recs[r.id].rationale_sanitized,
+                            "classifier_latency_ms": sem_recs[r.id].classifier_latency_ms,
+                            "classifier_total_tokens": sem_recs[r.id].classifier_total_tokens,
+                            "business_llm_invoked": sem_recs[r.id].business_llm_invoked,
+                        }
+                        if r.id in sem_recs
                         else None
                     ),
                 }

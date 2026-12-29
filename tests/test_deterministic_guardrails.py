@@ -186,21 +186,21 @@ def test_c2_blocks_without_llm_allows_with_c0_prompt_and_tracks_metrics(tmp_path
     app = create_app(database_url=db_url, live_client_factory=factory)
     client = TestClient(app)
 
-    # C0, C1, C2 executable; C3-C5 strictly rejected.
+    # C0-C3 executable; C4-C5 strictly rejected.
     tax = client.get("/api/taxonomy").json()
     profiles = {p["profile_code"]: p for p in tax["protection_profiles"]}
-    assert all(profiles[k]["executable"] is True for k in ("C0", "C1", "C2"))
-    assert all(profiles[k]["executable"] is False for k in ("C3", "C4", "C5"))
+    assert all(profiles[k]["executable"] is True for k in ("C0", "C1", "C2", "C3"))
+    assert all(profiles[k]["executable"] is False for k in ("C4", "C5"))
 
-    blocked_c3 = client.post(
+    blocked_c4 = client.post(
         "/api/playground/run",
         json={
             "test_case_id": "SB-DPI-001",
-            "config_id": "cfg-semantic-guardrails-planned",
+            "config_id": "cfg-hybrid-guardrails-planned",
             "execution_mode": "simulated_offline",
         },
     )
-    assert blocked_c3.status_code == 400
+    assert blocked_c4.status_code == 400
 
     # Execute full 10-case C2 batch through CountingLLMClient.
     resp = client.post(

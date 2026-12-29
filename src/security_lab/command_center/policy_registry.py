@@ -15,7 +15,7 @@ DEFAULT_POLICY_FILE = ROOT / "policies" / "security_policies_v1.json"
 CONTROL_STATUS_BY_TYPE: dict[str, str] = {
     "system_prompt_hardening": "implemented",
     "deterministic_guardrails": "implemented",
-    "semantic_guardrails": "planned",
+    "semantic_guardrails": "implemented",
     "output_guardrails": "planned",
     "independent_authorization": "planned",
     "memory_isolation": "configured",

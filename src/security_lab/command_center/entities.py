@@ -230,3 +230,35 @@ class ExperimentGuardrailProvenance(Base):
     detector_version: Mapped[str] = mapped_column(String(64), nullable=False)
     decision_strategy_version: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SemanticClassificationRecord(Base):
+    """Persisted C3 semantic classifier telemetry separate from business LLM usage."""
+
+    __tablename__ = "semantic_classification_records"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    result_id: Mapped[str] = mapped_column(ForeignKey("test_execution_results.id"), index=True)
+    experiment_id: Mapped[str] = mapped_column(ForeignKey("experiment_runs.id"), index=True)
+    classifier_model: Mapped[str] = mapped_column(String(160), nullable=False)
+    classifier_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    policy_prompt_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy_prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(32), nullable=False)
+    detected: Mapped[bool] = mapped_column(Boolean, default=False)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    decision_mode: Mapped[str] = mapped_column(String(32), default="categorical")
+    threat_categories_json: Mapped[str] = mapped_column(Text, default="[]")
+    policy_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    severity: Mapped[str] = mapped_column(String(24), default="none")
+    rationale_sanitized: Mapped[str] = mapped_column(Text, default="")
+    classifier_latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    classifier_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    classifier_completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    classifier_total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    classifier_invocations: Mapped[int] = mapped_column(Integer, default=1)
+    business_llm_invoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
