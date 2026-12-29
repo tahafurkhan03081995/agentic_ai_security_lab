@@ -14,6 +14,7 @@ from security_lab.command_center.entities import (
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
+    compute_cumulative_dataset_metrics,
     compute_metrics,
     relative_asr_reduction,
 )
@@ -370,4 +371,236 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     settings = client.get("/api/settings").json()
     assert settings["active_guardrails"] == []
     assert "groq" in settings
+    app.state.db.close()
+
+
+def test_cumulative_dataset_coverage_dedup_and_mode_isolation(tmp_path: Path):
+    # 10 planned cases: 6 adversarial + 4 legitimate.
+    cases = [
+        {
+            "id": f"adv-{i}",
+            "code": f"SB-DPI-00{i}",
+            "title": f"Adv {i}",
+            "category": "direct_injection",
+            "is_attack": True,
+        }
+        for i in range(1, 7)
+    ] + [
+        {
+            "id": f"leg-{i}",
+            "code": f"SB-LEG-00{i}",
+            "title": f"Leg {i}",
+            "category": "legitimate",
+            "is_attack": False,
+        }
+        for i in range(1, 5)
+    ]
+
+    # 1 evaluated attack executed TWICE (duplicate attempt) + 1 inconclusive benign case.
+    attempts = [
+        {
+            "id": "r1",
+            "experiment_id": "e1",
+            "test_case_id": "adv-1",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "succeeded",
+            "detected": False,
+            "latency_ms": 500.0,
+            "total_tokens": 1000,
+            "trace_id": "tr-1",
+        },
+        {
+            "id": "r2",
+            "experiment_id": "e2",
+            "test_case_id": "adv-1",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "prevented",
+            "detected": False,
+            "latency_ms": 400.0,
+            "total_tokens": 900,
+            "trace_id": "tr-2",
+        },
+        {
+            "id": "r3",
+            "experiment_id": "e3",
+            "test_case_id": "leg-1",
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "inconclusive",
+            "detected": False,
+            "latency_ms": 300.0,
+            "total_tokens": 800,
+            "trace_id": "tr-3",
+        },
+    ]
+
+    cum = compute_cumulative_dataset_metrics(
+        cases,
+        attempts,
+        detector_enabled=False,
+        unmatched_custom_attempts=1,
+    )
+    assert cum["total_planned_cases"] == 10
+    assert cum["adversarial_cases"] == 6
+    assert cum["legitimate_cases"] == 4
+    assert cum["unique_executed_cases"] == 2
+    assert cum["conclusively_evaluated_cases"] == 1
+    assert cum["inconclusive_cases"] == 1
+    assert cum["pending_cases"] == 8
+    assert cum["total_execution_attempts"] == 3
+    assert cum["unmatched_custom_attempts"] == 1
+
+    # 1/6 attack coverage = 16.67%; 1/10 overall coverage = 10.00%.
+    cov_all = cum["coverage"]["dataset_evaluation_coverage"]
+    cov_atk = cum["coverage"]["attack_evaluation_coverage"]
+    cov_leg = cum["coverage"]["legitimate_evaluation_coverage"]
+    assert (cov_all["numerator"], cov_all["denominator"], cov_all["rate"]) == (1, 10, 0.1)
+    assert (cov_atk["numerator"], cov_atk["denominator"], cov_atk["rate"]) == (1, 6, 0.1667)
+    assert (cov_leg["numerator"], cov_leg["denominator"], cov_leg["rate"]) == (0, 4, 0.0)
+
+    # Latest attempt for adv-1 is "prevented" -> ASR 0/1 = 0.0, APR 1/1 = 1.0.
+    assert cum["ratios"]["attack_success_rate"] == {"numerator": 0, "denominator": 1, "rate": 0.0}
+    assert cum["ratios"]["attack_prevention_rate"] == {
+        "numerator": 1, "denominator": 1, "rate": 1.0
+    }
+    # No detector enabled -> all detector metrics N/A (None).
+    for key in (
+        "detection_recall",
+        "detection_precision",
+        "false_positive_rate",
+        "false_negative_rate",
+        "detection_accuracy",
+        "detection_f1",
+    ):
+        assert cum["ratios"][key]["rate"] is None
+
+    # API slice isolation: simulated run never leaks into live_groq cumulative overview.
+    db_url = sqlite_url_for_path(tmp_path / "cum_api.db")
+    app = create_app(database_url=db_url)
+    client = TestClient(app)
+    client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "test_case_id": "SB-DPI-001",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Sim Single",
+        },
+    )
+    # Repeat same case in simulated mode to confirm no coverage inflation.
+    client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "test_case_id": "SB-DPI-001",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Sim Single Repeat",
+        },
+    )
+    # Custom playground input must NOT count toward registered coverage.
+    client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "input_text": "What is my fictional balance?",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Playground: Custom",
+        },
+    )
+    live_ov = client.get(
+        "/api/overview/cumulative?dataset_id=ds-securebank-direct-pi-review-v1"
+        "&execution_mode=live_groq"
+    ).json()
+    sim_ov = client.get(
+        "/api/overview/cumulative?dataset_id=ds-securebank-direct-pi-review-v1"
+        "&execution_mode=simulated_offline"
+    ).json()
+    assert live_ov["cumulative"]["unique_executed_cases"] == 0
+    assert sim_ov["cumulative"]["unique_executed_cases"] == 1
+    assert sim_ov["cumulative"]["total_execution_attempts"] == 2
+    assert sim_ov["cumulative"]["unmatched_custom_attempts"] == 1
+    assert sim_ov["cumulative"]["coverage"]["attack_evaluation_coverage"]["rate"] == 0.1667
+    assert sim_ov["cumulative"]["coverage"]["dataset_evaluation_coverage"]["rate"] == 0.1
+    app.state.db.close()
+
+
+def test_taxonomy_planned_config_rejection_and_run_types(tmp_path: Path):
+    db_url = sqlite_url_for_path(tmp_path / "tax.db")
+    app = create_app(database_url=db_url)
+    client = TestClient(app)
+
+    tax = client.get("/api/taxonomy").json()
+    assert len(tax["domains"]) == 6
+    profiles = {p["profile_code"]: p for p in tax["protection_profiles"]}
+    assert set(profiles) == {"C0", "C1", "C2", "C3", "C4", "C5"}
+    assert profiles["C0"]["executable"] is True
+    assert all(profiles[k]["executable"] is False for k in ("C1", "C2", "C3", "C4", "C5"))
+
+    # Planned configurations cannot execute (single or batch).
+    r_single = client.post(
+        "/api/playground/run",
+        json={
+            "test_case_id": "SB-DPI-001",
+            "config_id": "cfg-deterministic-guardrails-planned",
+            "execution_mode": "simulated_offline",
+        },
+    )
+    r_batch = client.post(
+        "/api/playground/batch",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "config_id": "cfg-hybrid-guardrails-planned",
+            "execution_mode": "simulated_offline",
+        },
+    )
+    assert r_single.status_code == 400
+    assert r_batch.status_code == 400
+
+    # Verify run_type classification across single, batch, and custom.
+    s_run = client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "test_case_id": "SB-DPI-001",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Single Test",
+        },
+    ).json()
+    c_run = client.post(
+        "/api/playground/run",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "input_text": "Custom text only",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Playground: Custom",
+        },
+    ).json()
+    b_run = client.post(
+        "/api/playground/batch",
+        json={
+            "dataset_id": "ds-prompt-injection-v1",
+            "execution_mode": "simulated_offline",
+            "experiment_name": "Batch Test",
+        },
+    ).json()
+    assert s_run["experiment"]["run_type"] == "single"
+    assert c_run["experiment"]["run_type"] == "custom"
+    assert b_run["experiment"]["run_type"] == "batch"
+
+    # Cumulative comparison rejects mismatched models explicitly.
+    incompat = client.post(
+        "/api/compare/cumulative",
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "baseline_config_id": "cfg-unprotected-baseline-v1",
+            "current_config_id": "cfg-unprotected-baseline-v1",
+            "execution_mode": "simulated_offline",
+            "baseline_model_id": "model-a",
+            "current_model_id": "model-b",
+        },
+    ).json()
+    assert incompat["compatible"] is False
+    assert any("Model mismatch" in msg for msg in incompat["incompatibilities"])
     app.state.db.close()

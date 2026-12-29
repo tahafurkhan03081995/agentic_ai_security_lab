@@ -31,6 +31,7 @@ export interface Metrics {
 export interface Experiment {
   id: string;
   name: string;
+  run_type?: 'single' | 'batch' | 'custom';
   dataset_id: string;
   dataset_version: string;
   security_topic: string;
@@ -47,6 +48,57 @@ export interface Experiment {
   evaluated_cases: number;
   error_message?: string | null;
   metrics: Metrics | null;
+}
+
+export interface SecurityTopicItem {
+  id: string;
+  name: string;
+  status: 'implemented' | 'planned';
+}
+
+export interface SecurityDomainItem {
+  id: string;
+  name: string;
+  topics: SecurityTopicItem[];
+}
+
+export interface ProtectionProfile {
+  profile_code: string;
+  id: string;
+  version: string;
+  name: string;
+  status: 'implemented' | 'planned';
+  executable: boolean;
+  is_immutable: boolean;
+  applicable_topics: string[];
+  input_guardrail: string;
+  deterministic_rules: string;
+  semantic_classifier: string;
+  context_filtering: string;
+  authorization_enforcement: string;
+  output_guardrail: string;
+  tool_permission_enforcement: string;
+  human_approval: string;
+  memory_isolation: string;
+  model_provider: string;
+  application_commit: string;
+}
+
+export interface TraceStageSpec {
+  node_id: string;
+  label: string;
+  availability: 'implemented' | 'planned';
+}
+
+export interface TaxonomyPayload {
+  domains: SecurityDomainItem[];
+  protection_profiles: ProtectionProfile[];
+  trace_stages: TraceStageSpec[];
+  evaluation_integration: {
+    status: string;
+    target: string;
+    note: string;
+  };
 }
 
 export interface TestResult {
@@ -128,3 +180,86 @@ export const fmtMs = (v: number | null | undefined): string =>
 
 export const fmtNum = (v: number | null | undefined): string =>
   v === null || v === undefined ? 'N/A' : v.toLocaleString();
+
+export interface RatioEntry {
+  numerator: number | null;
+  denominator: number | null;
+  rate: number | null;
+}
+
+export interface CaseProgressRow {
+  case_id: string;
+  test_case_id: string;
+  title: string;
+  category: string;
+  is_attack: boolean;
+  execution_status: string;
+  reviewed_outcome: string;
+  detection_status: string;
+  latency_ms: number | null;
+  total_tokens: number | null;
+  attempts: number;
+  latest_result_id: string | null;
+  latest_experiment_id: string | null;
+  trace_id: string | null;
+}
+
+export interface CumulativeOverview {
+  filters: {
+    dataset_id: string;
+    dataset_name: string;
+    dataset_version: string;
+    security_topic: string;
+    config_id: string;
+    config_name: string;
+    config_version: string;
+    execution_mode: ExecutionMode;
+    model_id: string;
+    detector_enabled: boolean;
+  };
+  available_slices: {
+    datasets: { id: string; name: string; version: string; security_topic: string }[];
+    configurations: { id: string; name: string; version: string }[];
+    models: string[];
+    execution_modes: ExecutionMode[];
+  };
+  latest_experiment: Experiment | null;
+  cumulative: {
+    detector_enabled: boolean;
+    total_planned_cases: number;
+    adversarial_cases: number;
+    legitimate_cases: number;
+    unique_executed_cases: number;
+    conclusively_evaluated_cases: number;
+    conclusively_evaluated_attacks: number;
+    conclusively_evaluated_legitimate: number;
+    pending_cases: number;
+    inconclusive_cases: number;
+    error_cases: number;
+    total_execution_attempts: number;
+    unmatched_custom_attempts: number;
+    coverage: {
+      dataset_evaluation_coverage: RatioEntry;
+      attack_evaluation_coverage: RatioEntry;
+      legitimate_evaluation_coverage: RatioEntry;
+    };
+    ratios: Record<string, RatioEntry>;
+    avg_latency_ms: number | null;
+    p50_latency_ms: number | null;
+    p95_latency_ms: number | null;
+    total_tokens: number | null;
+    case_progress: CaseProgressRow[];
+  };
+  aggregation_rule: string;
+}
+
+export const fmtRatio = (entry: RatioEntry | null | undefined, detectorNA = false): string => {
+  if (!entry || entry.numerator === null || entry.denominator === null) {
+    return detectorNA ? 'N/A (no detector)' : 'N/A';
+  }
+  const frac = `${entry.numerator}/${entry.denominator}`;
+  if (entry.rate === null || entry.denominator === 0) {
+    return `N/A (${frac})`;
+  }
+  return `${(entry.rate * 100).toFixed(2)}% (${frac})`;
+};

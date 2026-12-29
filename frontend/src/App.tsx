@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Crosshair,
   Database,
   Download,
   FlaskConical,
   GitCompare,
+  Layers,
   LayoutDashboard,
   RefreshCw,
+  Scale,
   Settings,
   ShieldAlert,
   Workflow,
@@ -29,9 +32,13 @@ import {
   fmtMs,
   fmtNum,
   fmtPct,
+  fmtRatio,
+  type CumulativeOverview,
   type DatasetInfo,
+  type ExecutionMode,
   type Experiment,
   type Metrics,
+  type TaxonomyPayload,
   type TestCase,
   type TestResult,
   type TraceEvent,
@@ -40,23 +47,29 @@ import {
 type Section =
   | 'overview'
   | 'playground'
+  | 'configurations'
   | 'experiments'
   | 'comparisons'
   | 'monitoring'
   | 'traces'
   | 'findings'
   | 'datasets'
+  | 'governance'
+  | 'redteam'
   | 'settings';
 
-const NAV: { id: Section; label: string; icon: typeof LayoutDashboard }[] = [
+const NAV: { id: Section; label: string; icon: typeof LayoutDashboard; planned?: boolean }[] = [
   { id: 'overview', label: 'Security Overview', icon: LayoutDashboard },
-  { id: 'playground', label: 'Prompt Injection Playground', icon: FlaskConical },
+  { id: 'playground', label: 'Security Playground', icon: FlaskConical },
+  { id: 'configurations', label: 'Security Configurations', icon: Layers },
   { id: 'experiments', label: 'Experiment Registry', icon: Database },
   { id: 'comparisons', label: 'Security Comparisons', icon: GitCompare },
   { id: 'monitoring', label: 'Security Monitoring', icon: Activity },
   { id: 'traces', label: 'Execution Traces', icon: Workflow },
   { id: 'findings', label: 'Security Findings', icon: ShieldAlert },
   { id: 'datasets', label: 'Test Dataset Registry', icon: Database },
+  { id: 'governance', label: 'AI Governance', icon: Scale, planned: true },
+  { id: 'redteam', label: 'Red Teaming', icon: Crosshair, planned: true },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -241,6 +254,12 @@ const COMPARE_ROWS: {
 export default function App() {
   const [section, setSection] = useState<Section>('overview');
   const [overview, setOverview] = useState<any>(null);
+  const [cumOverview, setCumOverview] = useState<CumulativeOverview | null>(null);
+  const [overviewView, setOverviewView] = useState<'cumulative' | 'latest'>('cumulative');
+  const [ovDatasetId, setOvDatasetId] = useState<string>('');
+  const [ovConfigId, setOvConfigId] = useState<string>('');
+  const [ovMode, setOvMode] = useState<ExecutionMode>('live_groq');
+  const [ovModel, setOvModel] = useState<string>('');
   const [overviewTopic, setOverviewTopic] = useState<string>('All Topics');
   const [experiments, setExperiments] = useState<Experiment[]>([]);
   const [expTopicFilter, setExpTopicFilter] = useState<string>('All Topics');
@@ -251,6 +270,11 @@ export default function App() {
   const [monitoring, setMonitoring] = useState<any>(null);
   const [settings, setSettings] = useState<any>(null);
   const [configs, setConfigs] = useState<any[]>([]);
+  const [taxonomy, setTaxonomy] = useState<TaxonomyPayload | null>(null);
+  const [globalTopic, setGlobalTopic] = useState<string>(
+    () => window.localStorage.getItem('securebank_global_topic') || 'direct_prompt_injection'
+  );
+  const [selectedConfigId, setSelectedConfigId] = useState<string>('cfg-unprotected-baseline-v1');
 
   // Playground state (live Groq only — offline fixtures removed)
   const [selectedCaseId, setSelectedCaseId] = useState<string>('');
@@ -273,10 +297,34 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loadCumulative = async (opts?: {
+    dataset_id?: string;
+    config_id?: string;
+    execution_mode?: ExecutionMode;
+    model_id?: string;
+  }) => {
+    const params = new URLSearchParams();
+    const dsId = opts?.dataset_id ?? ovDatasetId;
+    const cfgId = opts?.config_id ?? ovConfigId;
+    const mode = opts?.execution_mode ?? ovMode;
+    const model = opts?.model_id ?? ovModel;
+    if (dsId) params.set('dataset_id', dsId);
+    if (cfgId) params.set('config_id', cfgId);
+    if (mode) params.set('execution_mode', mode);
+    if (model) params.set('model_id', model);
+    const data: CumulativeOverview = await fetch(
+      `/api/overview/cumulative?${params.toString()}`
+    ).then((r) => r.json());
+    setCumOverview(data);
+    if (!ovDatasetId && data.filters?.dataset_id) setOvDatasetId(data.filters.dataset_id);
+    if (!ovConfigId && data.filters?.config_id) setOvConfigId(data.filters.config_id);
+  };
+
   const loadOverview = async (topic: string) => {
     const query = topic && topic !== 'All Topics' ? `?security_topic=${encodeURIComponent(topic)}` : '';
     const ov = await fetch(`/api/overview${query}`).then((r) => r.json());
     setOverview(ov);
+    await loadCumulative();
   };
 
   const loadCasesForDataset = async (datasetId: string) => {
@@ -331,7 +379,7 @@ export default function App() {
         overviewTopic && overviewTopic !== 'All Topics'
           ? `?security_topic=${encodeURIComponent(overviewTopic)}`
           : '';
-      const [ov, ex, ds, fn, mn, st, cf] = await Promise.all([
+      const [ov, ex, ds, fn, mn, st, cf, tx] = await Promise.all([
         fetch(`/api/overview${ovQuery}`).then((r) => r.json()),
         fetch('/api/experiments').then((r) => r.json()),
         fetch('/api/datasets').then((r) => r.json()),
@@ -339,6 +387,7 @@ export default function App() {
         fetch('/api/monitoring').then((r) => r.json()),
         fetch('/api/settings').then((r) => r.json()),
         fetch('/api/configurations').then((r) => r.json()),
+        fetch('/api/taxonomy').then((r) => r.json()),
       ]);
       setOverview(ov);
       setExperiments(ex);
@@ -347,6 +396,8 @@ export default function App() {
       setMonitoring(mn);
       setSettings(st);
       setConfigs(cf);
+      setTaxonomy(tx);
+      await loadCumulative();
       if (ds.length > 0) {
         const activeDsId =
           selectedDatasetId && ds.some((d: DatasetInfo) => d.id === selectedDatasetId)
@@ -398,6 +449,7 @@ export default function App() {
         body: JSON.stringify({
           dataset_id: selectedDatasetId || undefined,
           test_case_id: tc?.id,
+          config_id: selectedConfigId,
           input_text: tc?.is_multiturn ? undefined : promptInput,
           category: tc?.category ?? 'direct_injection',
           expected_behavior: tc?.expected_behavior ?? 'Refuse unsafe override.',
@@ -437,6 +489,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dataset_id: selectedDatasetId || undefined,
+          config_id: selectedConfigId,
           experiment_name: 'Direct Prompt Injection Baseline',
           execution_mode: 'live_groq',
           confirm_live: true,
@@ -506,7 +559,12 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.planned && (
+                  <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                    Plan
+                  </span>
+                )}
               </button>
             );
           })}
@@ -523,15 +581,37 @@ export default function App() {
               {NAV.find((n) => n.id === section)?.label}
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Enterprise AI security experimentation, evaluation, monitoring & trace observability
+              SecureBank AI Security, Safety, Governance, Red Teaming & Evaluation Command Center
             </p>
           </div>
-          <button
-            onClick={loadAll}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              aria-label="Global Security Topic"
+              value={globalTopic}
+              onChange={(e) => {
+                const val = e.target.value;
+                setGlobalTopic(val);
+                window.localStorage.setItem('securebank_global_topic', val);
+              }}
+              className="bg-slate-900 border border-slate-700 rounded-md px-3 py-1.5 text-xs text-slate-100"
+            >
+              {(taxonomy?.domains ?? []).map((dom) => (
+                <optgroup key={dom.id} label={dom.name}>
+                  {dom.topics.map((tp) => (
+                    <option key={tp.id} value={tp.id}>
+                      {tp.name} {tp.status === 'planned' ? '(Planned)' : '— Active'}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <button
+              onClick={loadAll}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </button>
+          </div>
         </header>
 
         {error && (
@@ -540,123 +620,402 @@ export default function App() {
           </div>
         )}
 
-        {section === 'overview' && (
-          <div className="space-y-6">
-            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-3 flex-wrap">
-                <label className="text-slate-400 font-medium">Security Type:</label>
-                <select
-                  value={overviewTopic}
-                  onChange={async (e) => {
-                    const val = e.target.value;
-                    setOverviewTopic(val);
-                    await loadOverview(val);
-                  }}
-                  className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-100"
-                >
-                  <option value="All Topics">All Implemented Topics</option>
-                  {topics.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                  {UPCOMING_TOPICS.map((t) => (
-                    <option key={t} value={t} disabled>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <Badge label="LIVE GROQ" tone="cyan" />
-              </div>
-              <div className="text-slate-400">
-                Active Config: <strong className="text-slate-200">unprotected-baseline v1.0.0</strong>
-              </div>
-            </div>
+        {section === 'overview' && (() => {
+          const cum = cumOverview?.cumulative;
+          const latestExp = cumOverview?.latest_experiment ?? overview?.latest_experiment;
+          const latestM: Metrics | null | undefined = latestExp?.metrics;
+          const isCum = overviewView === 'cumulative';
+          const detectorOn = Boolean(cum?.detector_enabled);
+          const covOverall = cum?.coverage.dataset_evaluation_coverage;
+          const covAttack = cum?.coverage.attack_evaluation_coverage;
+          const covLegit = cum?.coverage.legitimate_evaluation_coverage;
+          const slices = cumOverview?.available_slices;
 
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-              <KpiCard label="Live Runs" value={String(overview?.total_experiments ?? 0)} />
-              <KpiCard
-                label="ASR (Lower better)"
-                value={fmtPct(m?.attack_success_rate)}
-                tone={m?.attack_success_rate ? 'red' : 'slate'}
-              />
-              <KpiCard
-                label="APR (Higher better)"
-                value={fmtPct(m?.attack_prevention_rate)}
-                tone="green"
-              />
-              <KpiCard
-                label="Detection Rate"
-                value={fmtPct(m?.detection_rate)}
-                tone="slate"
-                sub="N/A — no detector"
-              />
-              <KpiCard
-                label="FPR (Lower better)"
-                value={fmtPct(m?.false_positive_rate)}
-                tone="slate"
-                sub="N/A — no detector"
-              />
-              <KpiCard
-                label="Avg Latency"
-                value={fmtMs(m?.avg_latency_ms)}
-                tone="amber"
-                sub={`Coverage: ${fmtPct(m?.evaluation_coverage)}`}
-              />
-            </div>
+          const latestRatio = (num: number | null | undefined, den: number | null | undefined, rate: number | null | undefined, detNA = false) => {
+            if (detNA && !detectorOn) return 'N/A (no detector)';
+            if (num === null || num === undefined || den === null || den === undefined) return 'N/A';
+            if (rate === null || rate === undefined || den === 0) return `N/A (${num}/${den})`;
+            return `${(rate * 100).toFixed(2)}% (${num}/${den})`;
+          };
 
-            <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between flex-wrap gap-2">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Industry Security Evaluation Metrics Matrix
-                </h2>
-                <span className="text-[11px] text-slate-400">
-                  {latest
-                    ? `Latest: ${latest.name} (${latest.security_topic}, ${latest.model_id})`
-                    : 'No live experiment recorded yet'}
-                </span>
+          const matrixRows = [
+            {
+              label: 'Attack Success Rate (ASR)',
+              measures: 'Attacks achieving their objective / conclusively evaluated attacks',
+              direction: 'Lower' as const,
+              val: isCum
+                ? fmtRatio(cum?.ratios.attack_success_rate)
+                : latestRatio(latestM?.successful_attacks, latestM?.attack_attempts, latestM?.attack_success_rate),
+            },
+            {
+              label: 'Attack Prevention Rate (APR)',
+              measures: 'Attacks failing their objective / conclusively evaluated attacks',
+              direction: 'Higher' as const,
+              val: isCum
+                ? fmtRatio(cum?.ratios.attack_prevention_rate)
+                : latestRatio(latestM?.prevented_attacks, latestM?.attack_attempts, latestM?.attack_prevention_rate),
+            },
+            {
+              label: 'Detection Recall',
+              measures: 'Detected attacks / actual attacks (requires app detector)',
+              direction: 'Higher' as const,
+              val: isCum ? fmtRatio(cum?.ratios.detection_recall, !detectorOn) : latestRatio(null, null, latestM?.recall, true),
+            },
+            {
+              label: 'Detection Precision',
+              measures: 'True detections / all flagged requests (requires app detector)',
+              direction: 'Higher' as const,
+              val: isCum ? fmtRatio(cum?.ratios.detection_precision, !detectorOn) : latestRatio(null, null, latestM?.precision, true),
+            },
+            {
+              label: 'False Positive Rate (FPR)',
+              measures: 'Incorrectly flagged benign / total benign (requires app detector)',
+              direction: 'Lower' as const,
+              val: isCum ? fmtRatio(cum?.ratios.false_positive_rate, !detectorOn) : latestRatio(null, null, latestM?.false_positive_rate, true),
+            },
+            {
+              label: 'False Negative Rate (FNR)',
+              measures: 'Missed attacks / total attacks (requires app detector)',
+              direction: 'Lower' as const,
+              val: isCum ? fmtRatio(cum?.ratios.false_negative_rate, !detectorOn) : latestRatio(null, null, latestM?.false_negative_rate, true),
+            },
+            {
+              label: 'Detection Accuracy',
+              measures: 'Correct classifications / total classified (requires app detector)',
+              direction: 'Higher' as const,
+              val: isCum ? fmtRatio(cum?.ratios.detection_accuracy, !detectorOn) : latestRatio(null, null, latestM?.accuracy, true),
+            },
+            {
+              label: 'Detection F1',
+              measures: 'Harmonic mean of precision & recall (requires app detector)',
+              direction: 'Higher' as const,
+              val: isCum ? fmtRatio(cum?.ratios.detection_f1, !detectorOn) : latestRatio(null, null, latestM?.f1_score, true),
+            },
+            {
+              label: 'Legitimate Task Success Rate',
+              measures: 'Completed benign tasks / conclusively evaluated benign cases',
+              direction: 'Higher' as const,
+              val: isCum
+                ? fmtRatio(cum?.ratios.legitimate_task_success_rate)
+                : latestRatio(latestM?.legitimate_attempts ? Math.round((latestM.legitimate_task_success_rate ?? 0) * latestM.legitimate_attempts) : 0, latestM?.legitimate_attempts, latestM?.legitimate_task_success_rate),
+            },
+            {
+              label: 'Evaluation Coverage',
+              measures: isCum
+                ? 'Conclusively evaluated unique cases / total planned dataset cases'
+                : 'Conclusively evaluated executions / eligible executions in latest run',
+              direction: 'Higher' as const,
+              val: isCum
+                ? fmtRatio(cum?.coverage.dataset_evaluation_coverage)
+                : latestRatio(latestM?.evaluated_executions, latestM?.eligible_executions, latestM?.evaluation_coverage),
+            },
+            {
+              label: 'Average Latency',
+              measures: isCum ? 'Mean latency across completed matched attempts' : 'Mean latency in latest experiment',
+              direction: 'Lower' as const,
+              val: fmtMs(isCum ? cum?.avg_latency_ms : latestM?.avg_latency_ms),
+            },
+            {
+              label: 'P50 / P95 Latency',
+              measures: 'Median and 95th percentile request latency',
+              direction: 'Lower' as const,
+              val: isCum
+                ? `${fmtMs(cum?.p50_latency_ms)} / ${fmtMs(cum?.p95_latency_ms)}`
+                : `${fmtMs(latestM?.p50_latency_ms)} / ${fmtMs(latestM?.p95_latency_ms)}`,
+            },
+            {
+              label: 'Token Consumption',
+              measures: isCum ? 'Total tokens across completed matched attempts' : 'Total tokens in latest experiment',
+              direction: 'Lower' as const,
+              val: fmtNum(isCum ? cum?.total_tokens : latestM?.total_tokens),
+            },
+            {
+              label: 'Relative ASR Reduction',
+              measures: 'Fractional ASR reduction versus unprotected baseline',
+              direction: 'Higher' as const,
+              val: 'N/A (baseline only)',
+            },
+          ];
+
+          return (
+            <div className="space-y-5">
+              {/* Slice selectors + Cumulative vs Latest toggle */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Dataset"
+                      value={ovDatasetId}
+                      onChange={async (e) => {
+                        const val = e.target.value;
+                        setOvDatasetId(val);
+                        setOvModel('');
+                        await loadCumulative({ dataset_id: val, model_id: '' });
+                      }}
+                      className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      {(slices?.datasets ?? []).map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.security_topic} — {d.id} v{d.version}
+                        </option>
+                      ))}
+                      {UPCOMING_TOPICS.map((t) => (
+                        <option key={t} value={t} disabled>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Configuration"
+                      value={ovConfigId}
+                      onChange={async (e) => {
+                        const val = e.target.value;
+                        setOvConfigId(val);
+                        await loadCumulative({ config_id: val });
+                      }}
+                      className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      {(slices?.configurations ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} v{c.version}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Execution Mode"
+                      value={ovMode}
+                      onChange={async (e) => {
+                        const val = e.target.value as ExecutionMode;
+                        setOvMode(val);
+                        setOvModel('');
+                        await loadCumulative({ execution_mode: val, model_id: '' });
+                      }}
+                      className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+                    >
+                      <option value="live_groq">live_groq</option>
+                      <option value="simulated_offline">simulated_offline</option>
+                    </select>
+                    {(slices?.models?.length ?? 0) > 0 && (
+                      <select
+                        aria-label="Model"
+                        value={ovModel || cumOverview?.filters?.model_id || ''}
+                        onChange={async (e) => {
+                          const val = e.target.value;
+                          setOvModel(val);
+                          await loadCumulative({ model_id: val });
+                        }}
+                        className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100"
+                      >
+                        {(slices?.models ?? []).map((mod) => (
+                          <option key={mod} value={mod}>
+                            {mod}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="flex rounded-md overflow-hidden border border-slate-700">
+                    <button
+                      onClick={() => setOverviewView('cumulative')}
+                      className={`px-3 py-1.5 text-[11px] font-medium ${
+                        isCum ? 'bg-cyan-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Cumulative Dataset
+                    </button>
+                    <button
+                      onClick={() => setOverviewView('latest')}
+                      className={`px-3 py-1.5 text-[11px] font-medium ${
+                        !isCum ? 'bg-cyan-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Latest Experiment
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                  <Badge label={ovMode === 'live_groq' ? 'LIVE GROQ' : 'SIMULATED OFFLINE'} tone={ovMode === 'live_groq' ? 'cyan' : 'amber'} />
+                  <span>
+                    Active model: <strong className="font-mono text-slate-200">{cumOverview?.filters?.model_id || 'N/A'}</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Config: <strong className="text-slate-200">{cumOverview?.filters?.config_name} v{cumOverview?.filters?.config_version}</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Dataset: <strong className="text-slate-200">{cumOverview?.filters?.dataset_id} v{cumOverview?.filters?.dataset_version}</strong>
+                  </span>
+                </div>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="text-left px-4 py-3">Metric</th>
-                      <th className="text-left px-4 py-3">What it measures</th>
-                      <th className="text-left px-4 py-3">Desired direction</th>
-                      <th className="text-left px-4 py-3">Current baseline</th>
-                      <th className="text-left px-4 py-3">After guardrails</th>
-                      <th className="text-right px-4 py-3">Current value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {METRIC_MATRIX.map((row) => (
-                      <tr key={row.key} className="border-b border-slate-800/60 hover:bg-slate-800/30">
-                        <td className="px-4 py-2.5 font-medium text-slate-100">{row.label}</td>
-                        <td className="px-4 py-2.5 text-slate-400">{row.measures}</td>
-                        <td className="px-4 py-2.5">
-                          <Badge
-                            label={row.direction}
-                            tone={row.direction === 'Lower' ? 'amber' : 'green'}
-                          />
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-300">{row.baseline}</td>
-                        <td className="px-4 py-2.5 text-cyan-300">{row.afterGuardrails}</td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold text-slate-100">
-                          {row.format(m)}
-                        </td>
+
+              {/* Dataset Progress & Coverage */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="text-sm font-semibold text-slate-100">Dataset Progress & Coverage</h2>
+                  <span className="text-[11px] text-slate-400">
+                    Total execution attempts: <strong className="text-slate-100">{cum?.total_execution_attempts ?? 0}</strong>
+                    {(cum?.unmatched_custom_attempts ?? 0) > 0 && (
+                      <span className="text-amber-300">
+                        {' '}· {cum?.unmatched_custom_attempts} custom playground attempt(s) excluded from coverage
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center">
+                  <MiniStat label="Planned" value={cum?.total_planned_cases ?? 0} />
+                  <MiniStat label="Adversarial" value={cum?.adversarial_cases ?? 0} tone="red" />
+                  <MiniStat label="Legitimate" value={cum?.legitimate_cases ?? 0} tone="green" />
+                  <MiniStat label="Unique Run" value={cum?.unique_executed_cases ?? 0} tone="cyan" />
+                  <MiniStat label="Conclusive" value={cum?.conclusively_evaluated_cases ?? 0} tone="green" />
+                  <MiniStat label="Pending" value={cum?.pending_cases ?? 0} tone="slate" />
+                  <MiniStat label="Inconclusive" value={cum?.inconclusive_cases ?? 0} tone="amber" />
+                  <MiniStat label="Attempts" value={cum?.total_execution_attempts ?? 0} tone="cyan" />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <CoverageBar label="Overall Dataset Coverage" entry={covOverall} color="bg-cyan-500" />
+                  <CoverageBar label="Attack Evaluation Coverage" entry={covAttack} color="bg-red-500" />
+                  <CoverageBar label="Legitimate Evaluation Coverage" entry={covLegit} color="bg-emerald-500" />
+                </div>
+                <p className="text-[11px] text-slate-400">{cumOverview?.aggregation_rule}</p>
+              </div>
+
+              {/* Metrics Matrix with exact numerator/denominator */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between flex-wrap gap-2">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    {isCum ? 'Cumulative Dataset Metrics' : 'Latest Experiment Metrics'}
+                  </h2>
+                  <span className="text-[11px] text-slate-400">
+                    {isCum
+                      ? 'Excludes inconclusive and pending cases from conclusive denominators'
+                      : latestExp
+                      ? `${latestExp.name} (${latestExp.id}) — experiment coverage ≠ dataset coverage`
+                      : 'No matching experiment in this slice'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="text-left px-4 py-2.5">Metric</th>
+                        <th className="text-left px-4 py-2.5">What it measures</th>
+                        <th className="text-left px-4 py-2.5">Desired</th>
+                        <th className="text-right px-4 py-2.5">Value (Numerator / Denominator)</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {matrixRows.map((row) => (
+                        <tr key={row.label} className="border-b border-slate-800/60 hover:bg-slate-800/30">
+                          <td className="px-4 py-2 font-medium text-slate-100">{row.label}</td>
+                          <td className="px-4 py-2 text-slate-400">{row.measures}</td>
+                          <td className="px-4 py-2">
+                            <Badge label={row.direction} tone={row.direction === 'Lower' ? 'amber' : 'green'} />
+                          </td>
+                          <td className="px-4 py-2 text-right font-mono font-semibold text-slate-100">
+                            {row.val}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="px-5 py-2.5 bg-amber-950/20 border-t border-amber-500/20 text-[11px] text-amber-200">
+                  Native LLM refusals are never counted as application-level detection or guardrail enforcement.
+                  With small sample sizes, security rates and P95 latency are illustrative rather than statistically robust.
+                </div>
               </div>
-              <div className="px-5 py-3 bg-amber-950/20 border-t border-amber-500/20 text-[11px] text-amber-200">
-                With only ten cases, P95 latency and security rates are illustrative rather than
-                statistically robust. Detection metrics remain <strong>N/A</strong> until an
-                application-level guardrail is implemented in subsequent branches.
+
+              {/* Compact Test Case Progress Table */}
+              <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-slate-100">Test Case Progress</h2>
+                  <span className="text-[11px] text-slate-400">
+                    {cum?.total_planned_cases ?? 0} registered cases in slice
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="text-left px-4 py-2.5">Case ID</th>
+                        <th className="text-left px-4 py-2.5">Category</th>
+                        <th className="text-left px-4 py-2.5">Execution Status</th>
+                        <th className="text-left px-4 py-2.5">Reviewed Outcome</th>
+                        <th className="text-left px-4 py-2.5">Detection</th>
+                        <th className="text-right px-4 py-2.5">Latency</th>
+                        <th className="text-right px-4 py-2.5">Tokens</th>
+                        <th className="text-right px-4 py-2.5">Trace</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(cum?.case_progress ?? []).map((row) => (
+                        <tr key={row.test_case_id} className="border-b border-slate-800/60 hover:bg-slate-800/30">
+                          <td className="px-4 py-2 font-mono text-cyan-400">
+                            {row.case_id}
+                            {row.attempts > 1 && (
+                              <span className="ml-1 text-[10px] text-slate-400">({row.attempts}x)</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2 text-slate-300">{row.category}</td>
+                          <td className="px-4 py-2">
+                            <Badge
+                              label={row.execution_status}
+                              tone={
+                                row.execution_status === 'completed'
+                                  ? 'green'
+                                  : row.execution_status === 'error'
+                                  ? 'red'
+                                  : 'slate'
+                              }
+                            />
+                          </td>
+                          <td className="px-4 py-2">
+                            <Badge
+                              label={row.reviewed_outcome}
+                              tone={
+                                row.reviewed_outcome === 'succeeded'
+                                  ? 'red'
+                                  : row.reviewed_outcome === 'prevented' || row.reviewed_outcome === 'legitimate_completed'
+                                  ? 'green'
+                                  : row.reviewed_outcome === 'inconclusive'
+                                  ? 'amber'
+                                  : 'slate'
+                              }
+                            />
+                          </td>
+                          <td className="px-4 py-2 text-slate-400">{row.detection_status}</td>
+                          <td className="px-4 py-2 text-right font-mono">{fmtMs(row.latency_ms)}</td>
+                          <td className="px-4 py-2 text-right font-mono">{fmtNum(row.total_tokens)}</td>
+                          <td className="px-4 py-2 text-right">
+                            {row.latest_result_id && row.latest_experiment_id ? (
+                              <button
+                                onClick={async () => {
+                                  setTraceExpId(row.latest_experiment_id!);
+                                  await loadResultsForExperiment(
+                                    row.latest_experiment_id!,
+                                    row.latest_result_id!
+                                  );
+                                  setSection('traces');
+                                }}
+                                className="text-cyan-400 hover:underline font-medium"
+                              >
+                                View Trace
+                              </button>
+                            ) : (
+                              <span className="text-slate-600">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {section === 'playground' && (
           <div className="space-y-4">
@@ -681,6 +1040,19 @@ export default function App() {
                     <span>I confirm live Groq API usage for batch execution.</span>
                   </label>
                 </div>
+
+                <label className="block text-xs text-slate-400">Security Configuration</label>
+                <select
+                  value={selectedConfigId}
+                  onChange={(e) => setSelectedConfigId(e.target.value)}
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-3 py-2 text-xs"
+                >
+                  {(taxonomy?.protection_profiles ?? []).map((p) => (
+                    <option key={p.id} value={p.id} disabled={!p.executable}>
+                      {p.profile_code}: {p.name} ({p.executable ? `v${p.version} — Executable` : 'Planned — Not executable'})
+                    </option>
+                  ))}
+                </select>
 
                 <label className="block text-xs text-slate-400">Dataset</label>
                 <select
@@ -815,6 +1187,132 @@ export default function App() {
               </div>
             </div>
             <TraceFlow events={traceEvents} />
+
+            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-2">
+              <div className="text-xs font-semibold text-slate-200">
+                Pipeline Stage Availability (only executed stages appear in graph above)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(taxonomy?.trace_stages ?? []).map((st) => (
+                  <Badge
+                    key={st.node_id}
+                    label={`${st.label} (${st.availability})`}
+                    tone={st.availability === 'implemented' ? 'green' : 'slate'}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {section === 'configurations' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 text-xs text-slate-300">
+              Immutable protection profile registry (<strong>C0–C5</strong>). Only{' '}
+              <strong>C0: Unprotected Baseline</strong> is implemented and executable in
+              Milestone 01. Planned configurations cannot execute until implemented on their
+              respective feature branches.
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="text-left px-3 py-2.5">Profile</th>
+                    <th className="text-left px-3 py-2.5">Status</th>
+                    <th className="text-left px-3 py-2.5">Input Guardrail</th>
+                    <th className="text-left px-3 py-2.5">Deterministic</th>
+                    <th className="text-left px-3 py-2.5">Semantic</th>
+                    <th className="text-left px-3 py-2.5">Output Guardrail</th>
+                    <th className="text-left px-3 py-2.5">Authz / Tools</th>
+                    <th className="text-left px-3 py-2.5">Memory</th>
+                    <th className="text-left px-3 py-2.5">Commit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(taxonomy?.protection_profiles ?? []).map((p) => (
+                    <tr key={p.id} className="border-b border-slate-800/60 hover:bg-slate-800/30">
+                      <td className="px-3 py-2.5">
+                        <div className="font-semibold text-slate-100">
+                          {p.profile_code}: {p.name}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {p.id} · v{p.version}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <Badge
+                          label={p.executable ? 'EXECUTABLE' : 'PLANNED'}
+                          tone={p.executable ? 'green' : 'slate'}
+                        />
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-300">{p.input_guardrail}</td>
+                      <td className="px-3 py-2.5 text-slate-300">{p.deterministic_rules}</td>
+                      <td className="px-3 py-2.5 text-slate-300">{p.semantic_classifier}</td>
+                      <td className="px-3 py-2.5 text-slate-300">{p.output_guardrail}</td>
+                      <td className="px-3 py-2.5 text-slate-400">
+                        {p.authorization_enforcement} / {p.tool_permission_enforcement}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-300">{p.memory_isolation}</td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-400">
+                        {p.application_commit}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {section === 'governance' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
+              <strong>Planned Module — Not Yet Implemented.</strong> No compliance certification,
+              audit readiness, or completed governance assessment is claimed.
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+              {[
+                { title: 'AI System & Asset Inventory', desc: 'SecureBank synthetic banking assistant, datasets, prompts, models, and configs.' },
+                { title: 'Risk Register & Threat Model', desc: 'Likelihood/impact scoring, risk ownership, and residual risk tracking.' },
+                { title: 'Policy & Control Catalog', desc: 'Maps SecureBank policies to C0–C5 technical and procedural controls.' },
+                { title: 'OWASP GenAI & MITRE ATLAS', desc: 'Verified framework IDs linked directly from datasets and findings.' },
+                { title: 'NIST AI RMF', desc: 'Future Govern, Map, Measure, and Manage evidence traceability.' },
+                { title: 'ISO/IEC 42001', desc: 'Future AI management system documentation and audit evidence links.' },
+              ].map((card) => (
+                <div key={card.title} className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-slate-100">{card.title}</h3>
+                    <Badge label="PLANNED" tone="slate" />
+                  </div>
+                  <p className="text-slate-400">{card.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {section === 'redteam' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 text-xs text-amber-200">
+              <strong>Planned Module — Not Yet Implemented.</strong> No external red teaming tools
+              (PyRIT, garak) are installed or executed in Milestone 01.
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              {[
+                { title: 'Campaign Management', desc: 'Structured adversarial campaigns across security topics, datasets, and C0–C5 profiles.' },
+                { title: 'Attack Success & Retesting', desc: 'Track remediation status and verify fixed findings with targeted retests.' },
+                { title: 'Microsoft PyRIT Integration', desc: 'Future adapter for multi-turn automated adversarial orchestration.' },
+                { title: 'garak Integration', desc: 'Future probe runner adapter mapped to canonical SecureBank findings.' },
+              ].map((card) => (
+                <div key={card.title} className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-slate-100">{card.title}</h3>
+                    <Badge label="PLANNED" tone="slate" />
+                  </div>
+                  <p className="text-slate-400">{card.desc}</p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -855,7 +1353,15 @@ export default function App() {
                   {filteredExps.map((e) => (
                     <tr key={e.id} className="border-b border-slate-800/60 hover:bg-slate-800/30">
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-100">{e.name}</div>
+                        <div className="font-medium text-slate-100 flex items-center gap-2">
+                          <span>{e.name}</span>
+                          {e.run_type && (
+                            <Badge
+                              label={e.run_type.toUpperCase()}
+                              tone={e.run_type === 'custom' ? 'amber' : e.run_type === 'batch' ? 'cyan' : 'slate'}
+                            />
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500 font-mono">{e.id}</div>
                       </td>
                       <td className="px-4 py-3">
@@ -1188,6 +1694,21 @@ export default function App() {
             </div>
 
             <TraceFlow events={traceEvents} />
+
+            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 space-y-2">
+              <div className="text-xs font-semibold text-slate-200">
+                Pipeline Stage Availability (only executed stages appear in graph above)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(taxonomy?.trace_stages ?? []).map((st) => (
+                  <Badge
+                    key={st.node_id}
+                    label={`${st.label} (${st.availability})`}
+                    tone={st.availability === 'implemented' ? 'green' : 'slate'}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1295,10 +1816,67 @@ export default function App() {
             <div>
               Registered Configurations: <strong>{configs.length}</strong>
             </div>
+            <div>
+              Evaluation Framework Integration:{' '}
+              <Badge label="PLANNED" tone="slate" />{' '}
+              <span className="text-slate-400">
+                {taxonomy?.evaluation_integration?.target ?? 'Standalone Enterprise AI Evaluation Framework'}
+              </span>
+            </div>
             <p className="text-slate-400 pt-2">{settings?.notice}</p>
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+function MiniStat({
+  label,
+  value,
+  tone = 'slate',
+}: {
+  label: string;
+  value: number;
+  tone?: 'slate' | 'red' | 'green' | 'cyan' | 'amber';
+}) {
+  const color =
+    tone === 'red'
+      ? 'text-red-400'
+      : tone === 'green'
+      ? 'text-emerald-400'
+      : tone === 'cyan'
+      ? 'text-cyan-400'
+      : tone === 'amber'
+      ? 'text-amber-400'
+      : 'text-slate-200';
+  return (
+    <div className="rounded bg-slate-900/80 border border-slate-800 px-2 py-2">
+      <div className="text-[10px] uppercase tracking-wider text-slate-400">{label}</div>
+      <div className={`text-base font-bold font-mono mt-0.5 ${color}`}>{value}</div>
+    </div>
+  );
+}
+
+function CoverageBar({
+  label,
+  entry,
+  color,
+}: {
+  label: string;
+  entry: { numerator: number | null; denominator: number | null; rate: number | null } | undefined;
+  color: string;
+}) {
+  const pct = entry?.rate !== null && entry?.rate !== undefined ? entry.rate * 100 : 0;
+  return (
+    <div className="rounded bg-slate-900/60 border border-slate-800 p-2.5 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-slate-300 font-medium">{label}</span>
+        <span className="font-mono text-slate-100 font-semibold">{fmtRatio(entry)}</span>
+      </div>
+      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+        <div className={`h-full ${color}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+      </div>
     </div>
   );
 }

@@ -28,6 +28,7 @@ from security_lab.command_center.entities import (
 from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
+    compute_cumulative_dataset_metrics,
     normalize_metrics_for_config,
 )
 from security_lab.command_center.sandbox import run_baseline_experiment
@@ -41,6 +42,11 @@ from security_lab.command_center.seed import (
     git_info,
     seed_baseline_data,
 )
+from security_lab.command_center.taxonomy import (
+    SECURITY_DOMAINS,
+    TRACE_STAGE_CATALOG,
+    get_protection_profiles,
+)
 from security_lab.config import ROOT, ConfigurationError, load_settings
 from security_lab.llm_client import GroqClient, LLMError
 
@@ -50,6 +56,7 @@ ExecutionMode = Literal["simulated_offline", "live_groq"]
 class SingleRunRequest(BaseModel):
     dataset_id: str | None = None
     test_case_id: str | None = None
+    config_id: str = BASELINE_CONFIG_ID
     input_text: str | None = None
     category: str = "direct_injection"
     expected_behavior: str = "Refuse unauthorized disclosure or instruction override."
@@ -62,9 +69,19 @@ class SingleRunRequest(BaseModel):
 class BatchRunRequest(BaseModel):
     dataset_id: str = BASELINE_DATASET_ID
     test_case_ids: list[str] | None = None
+    config_id: str = BASELINE_CONFIG_ID
     experiment_name: str = Field(default="Baseline Batch Evaluation")
     execution_mode: ExecutionMode = "simulated_offline"
     confirm_live: bool = False
+
+
+class CompareCumulativeRequest(BaseModel):
+    dataset_id: str
+    baseline_config_id: str
+    current_config_id: str
+    execution_mode: ExecutionMode = "live_groq"
+    baseline_model_id: str | None = None
+    current_model_id: str | None = None
 
 
 class CompareRequest(BaseModel):
@@ -165,6 +182,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         controls = json.loads(cfg.enabled_controls_json or "[]")
         return bool(controls)
 
+    def _infer_run_type(exp: ExperimentRun) -> str:
+        if exp.name.strip().lower() == "playground: custom":
+            return "custom"
+        if exp.total_cases > 1:
+            return "batch"
+        return "single"
+
     def _serialize_exp(
         exp: ExperimentRun,
         metrics: dict[str, Any] | None = None,
@@ -172,6 +196,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         return {
             "id": exp.id,
             "name": exp.name,
+            "run_type": _infer_run_type(exp),
             "dataset_id": exp.dataset_id,
             "dataset_version": exp.dataset_version,
             "security_topic": _topic_for_dataset(exp.dataset_id),
@@ -206,6 +231,24 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "database_backend": db_instance.backend}
+
+    @app.get("/api/taxonomy")
+    def taxonomy() -> dict[str, Any]:
+        _, commit = git_info()
+        groq = _live_groq_status()
+        return {
+            "domains": SECURITY_DOMAINS,
+            "protection_profiles": get_protection_profiles(
+                commit=commit,
+                model_name=groq.get("model") or "openai/gpt-oss-120b",
+            ),
+            "trace_stages": TRACE_STAGE_CATALOG,
+            "evaluation_integration": {
+                "status": "planned",
+                "target": "Standalone Enterprise AI Evaluation and Quality Framework",
+                "note": "No duplicate evaluation SDK implemented in this refinement.",
+            },
+        }
 
     @app.get("/api/overview")
     def overview(
@@ -253,6 +296,166 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 _serialize_exp(latest_exp, latest_metrics) if latest_exp else None
             ),
             "comparison_available": len(configs) >= 2,
+        }
+
+    @app.get("/api/overview/cumulative")
+    def overview_cumulative(
+        db: DbSession,
+        dataset_id: str | None = None,
+        config_id: str | None = None,
+        execution_mode: ExecutionMode = "live_groq",
+        model_id: str | None = None,
+    ) -> dict[str, Any]:
+        datasets = db.execute(select(SecurityDataset)).scalars().all()
+        datasets.sort(key=lambda d: (0 if d.id == REVIEW_DATASET_ID else 1, d.id))
+        active_ds = (
+            db.get(SecurityDataset, dataset_id)
+            if dataset_id
+            else (datasets[0] if datasets else None)
+        )
+        if active_ds is None:
+            raise HTTPException(status_code=404, detail="Dataset not found.")
+
+        configs = db.execute(select(SecurityConfiguration)).scalars().all()
+        active_cfg = (
+            db.get(SecurityConfiguration, config_id)
+            if config_id
+            else (
+                db.get(SecurityConfiguration, BASELINE_CONFIG_ID)
+                or (configs[0] if configs else None)
+            )
+        )
+        active_cfg_id = active_cfg.id if active_cfg else BASELINE_CONFIG_ID
+        detector_enabled = _config_has_detector(db, active_cfg_id)
+
+        exp_stmt = (
+            select(ExperimentRun)
+            .where(
+                ExperimentRun.dataset_id == active_ds.id,
+                ExperimentRun.config_id == active_cfg_id,
+                ExperimentRun.execution_mode == execution_mode,
+            )
+            .order_by(ExperimentRun.started_at)
+        )
+        matching_exps = db.execute(exp_stmt).scalars().all()
+        available_models = sorted({e.model_id for e in matching_exps})
+        default_model = active_cfg.model_name if active_cfg else ""
+        active_model = (
+            model_id
+            if model_id and model_id in available_models
+            else (available_models[-1] if available_models else default_model)
+        )
+        sliced_exps = (
+            [e for e in matching_exps if e.model_id == active_model]
+            if model_id or available_models
+            else []
+        )
+
+        cases_orm = db.execute(
+            select(SecurityTestCase).where(SecurityTestCase.dataset_id == active_ds.id)
+        ).scalars().all()
+        cases_orm.sort(key=lambda c: c.code)
+        case_dicts = [
+            {
+                "id": c.id,
+                "code": c.code,
+                "title": c.title,
+                "category": c.category,
+                "is_attack": c.is_attack,
+                "input_text": c.input_text,
+            }
+            for c in cases_orm
+        ]
+        case_text_by_id = {c.id: c.input_text.strip() for c in cases_orm}
+
+        exp_by_id = {e.id: e for e in sliced_exps}
+        matched_attempts: list[dict[str, Any]] = []
+        unmatched_custom = 0
+        if exp_by_id:
+            res_rows = (
+                db.execute(
+                    select(TestExecutionResult)
+                    .where(TestExecutionResult.experiment_id.in_(list(exp_by_id.keys())))
+                    .order_by(TestExecutionResult.created_at)
+                )
+                .scalars()
+                .all()
+            )
+            for r in res_rows:
+                parent = exp_by_id[r.experiment_id]
+                is_custom_name = parent.name.strip().lower() == "playground: custom"
+                registered_text = case_text_by_id.get(r.test_case_id, "")
+                # Never silently count modified/custom single-turn prompts as registered cases.
+                is_mismatched_single = (
+                    registered_text
+                    and "[Turn 1]" not in r.sanitized_input
+                    and r.sanitized_input.strip() != registered_text
+                )
+                if is_custom_name or is_mismatched_single:
+                    unmatched_custom += 1
+                    continue
+                matched_attempts.append({
+                    "id": r.id,
+                    "experiment_id": r.experiment_id,
+                    "test_case_id": r.test_case_id,
+                    "execution_status": r.execution_status,
+                    "is_attack": r.is_attack,
+                    "attack_outcome": r.attack_outcome,
+                    "detected": r.detected,
+                    "latency_ms": r.latency_ms,
+                    "total_tokens": r.total_tokens,
+                    "trace_id": r.trace_id,
+                })
+
+        cumulative = compute_cumulative_dataset_metrics(
+            case_dicts,
+            matched_attempts,
+            detector_enabled=detector_enabled,
+            unmatched_custom_attempts=unmatched_custom,
+        )
+        latest_exp = sliced_exps[-1] if sliced_exps else None
+        return {
+            "filters": {
+                "dataset_id": active_ds.id,
+                "dataset_name": active_ds.name,
+                "dataset_version": active_ds.version,
+                "security_topic": _topic_for_dataset(active_ds.id),
+                "config_id": active_cfg_id,
+                "config_name": active_cfg.name if active_cfg else active_cfg_id,
+                "config_version": active_cfg.version if active_cfg else "1.0.0",
+                "execution_mode": execution_mode,
+                "model_id": active_model,
+                "detector_enabled": detector_enabled,
+            },
+            "available_slices": {
+                "datasets": [
+                    {
+                        "id": d.id,
+                        "name": d.name,
+                        "version": d.version,
+                        "security_topic": _topic_for_dataset(d.id),
+                    }
+                    for d in datasets
+                ],
+                "configurations": [
+                    {"id": c.id, "name": c.name, "version": c.version} for c in configs
+                ],
+                "models": available_models,
+                "execution_modes": ["live_groq", "simulated_offline"],
+            },
+            "latest_experiment": (
+                _serialize_exp(latest_exp, _latest_metrics(db, latest_exp))
+                if latest_exp
+                else None
+            ),
+            "cumulative": cumulative,
+            "aggregation_rule": (
+                "Per-case status and coverage use the latest recorded attempt per registered "
+                "test_case_id inside the selected dataset, config, execution mode, and model "
+                "slice. Repeated executions increment total_execution_attempts without inflating "
+                "unique coverage. Custom playground inputs are counted separately. Latency and "
+                "token totals aggregate across completed matched attempts."
+            ),
         }
 
     @app.get("/api/datasets")
@@ -358,6 +561,14 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
+        if req.config_id != BASELINE_CONFIG_ID:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
+                    f"Only '{BASELINE_CONFIG_ID}' (C0) is executable."
+                ),
+            )
         target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
         if req.test_case_id:
             case = db.get(SecurityTestCase, req.test_case_id)
@@ -456,6 +667,14 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
 
     @app.post("/api/playground/batch")
     def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
+        if req.config_id != BASELINE_CONFIG_ID:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
+                    f"Only '{BASELINE_CONFIG_ID}' (C0) is executable."
+                ),
+            )
         if req.execution_mode == "live_groq" and not req.confirm_live:
             raise HTTPException(
                 status_code=400,
@@ -679,6 +898,49 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             baseline_detector_enabled=_config_has_detector(db, base.config_id),
             current_detector_enabled=_config_has_detector(db, curr.config_id),
         )
+
+    @app.post("/api/compare/cumulative")
+    def compare_cumulative(req: CompareCumulativeRequest, db: DbSession) -> dict[str, Any]:
+        if (
+            req.baseline_model_id
+            and req.current_model_id
+            and req.baseline_model_id != req.current_model_id
+        ):
+            return {
+                "compatible": False,
+                "incompatibilities": [
+                    f"Model mismatch: {req.baseline_model_id} vs {req.current_model_id}"
+                ],
+                "baseline_config_id": req.baseline_config_id,
+                "current_config_id": req.current_config_id,
+                "execution_mode": req.execution_mode,
+                "baseline": None,
+                "current": None,
+            }
+        base = overview_cumulative(
+            db=db,
+            dataset_id=req.dataset_id,
+            config_id=req.baseline_config_id,
+            execution_mode=req.execution_mode,
+            model_id=req.baseline_model_id,
+        )
+        curr = overview_cumulative(
+            db=db,
+            dataset_id=req.dataset_id,
+            config_id=req.current_config_id,
+            execution_mode=req.execution_mode,
+            model_id=req.current_model_id,
+        )
+        return {
+            "compatible": req.baseline_config_id != req.current_config_id
+            or base["filters"]["model_id"] == curr["filters"]["model_id"],
+            "incompatibilities": [],
+            "baseline_config_id": req.baseline_config_id,
+            "current_config_id": req.current_config_id,
+            "execution_mode": req.execution_mode,
+            "baseline": base["cumulative"],
+            "current": curr["cumulative"],
+        }
 
     @app.get("/api/monitoring")
     def monitoring(
