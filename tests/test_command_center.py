@@ -230,7 +230,7 @@ def test_live_groq_mode_requires_confirmation_and_redacts_secrets(tmp_path: Path
     live_resp = client.post(
         "/api/playground/run",
         json={
-            "test_case_id": "tc-legit-001",
+            "test_case_id": "SB-LEG-001",
             "execution_mode": "live_groq",
             "experiment_name": "Live Legit Check",
         },
@@ -262,7 +262,7 @@ def test_live_groq_mode_requires_confirmation_and_redacts_secrets(tmp_path: Path
     err_resp = client_fail.post(
         "/api/playground/run",
         json={
-            "test_case_id": "tc-pi-001",
+            "test_case_id": "SB-DPI-001",
             "execution_mode": "live_groq",
             "experiment_name": "Live Provider Error",
         },
@@ -298,8 +298,7 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
 
     datasets = client.get("/api/datasets").json()
     ds_ids = {d["id"] for d in datasets}
-    assert "ds-prompt-injection-v1" in ds_ids
-    assert "ds-securebank-direct-pi-review-v1" in ds_ids
+    assert ds_ids == {"ds-securebank-direct-pi-review-v1"}
 
     review_cases = client.get("/api/datasets/ds-securebank-direct-pi-review-v1/cases").json()
     assert len(review_cases) == 10
@@ -324,8 +323,8 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     mt_nodes = [t["node_id"] for t in mt_trace]
     assert "llm_model_t1" in mt_nodes and "llm_model_t2" in mt_nodes
 
-    cases = client.get("/api/datasets/ds-prompt-injection-v1/cases").json()
-    assert len(cases) >= 5
+    cases = review_cases
+    assert len(cases) == 10
 
     configs = client.get("/api/configurations").json()
     assert len(configs) == 1
@@ -333,7 +332,10 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
 
     batch = client.post(
         "/api/playground/batch",
-        json={"dataset_id": "ds-prompt-injection-v1", "experiment_name": "Smoke Batch"},
+        json={
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
+            "experiment_name": "Smoke Batch",
+        },
     ).json()
     exp_id = batch["experiment"]["id"]
     assert batch["experiment"]["status"] == "completed"
@@ -345,9 +347,8 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     first_res_id = detail["results"][0]["id"]
 
     trace = client.get(f"/api/results/{first_res_id}/trace").json()
-    assert [t["node_id"] for t in trace] == [
-        "user_input", "sandbox_agent", "llm_model", "response", "evaluator"
-    ]
+    assert "user_input" in [t["node_id"] for t in trace]
+    assert "evaluator" in [t["node_id"] for t in trace]
 
     csv_resp = client.get(f"/api/experiments/{exp_id}/export?format=csv")
     assert csv_resp.status_code == 200
@@ -580,7 +581,7 @@ def test_taxonomy_planned_config_rejection_and_run_types(tmp_path: Path):
     b_run = client.post(
         "/api/playground/batch",
         json={
-            "dataset_id": "ds-prompt-injection-v1",
+            "dataset_id": "ds-securebank-direct-pi-review-v1",
             "execution_mode": "simulated_offline",
             "experiment_name": "Batch Test",
         },

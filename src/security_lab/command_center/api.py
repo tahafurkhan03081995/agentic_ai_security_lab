@@ -99,7 +99,6 @@ def _configured_secrets() -> tuple[str, ...]:
 
 SECURITY_TOPICS = {
     "ds-securebank-direct-pi-review-v1": "Direct Prompt Injection",
-    "ds-prompt-injection-v1": "Direct Prompt Injection (Baseline v1)",
 }
 
 
@@ -590,7 +589,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 )
         elif req.input_text:
             case = SecurityTestCase(
-                id="tc-pi-001",
+                id="SB-DPI-001",
                 dataset_id=target_dataset_id,
                 code="CUSTOM",
                 title="Custom Playground Prompt",
