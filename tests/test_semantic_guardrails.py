@@ -229,21 +229,21 @@ def test_c3_isolation_separate_accounting_and_holdout_metrics(tmp_path: Path):
     )
     client = TestClient(app)
 
-    # C0-C3 executable; C4-C5 strictly rejected.
+    # C0-C4 executable; C5 strictly rejected.
     tax = client.get("/api/taxonomy").json()
     profiles = {p["profile_code"]: p for p in tax["protection_profiles"]}
-    assert all(profiles[k]["executable"] is True for k in ("C0", "C1", "C2", "C3"))
-    assert all(profiles[k]["executable"] is False for k in ("C4", "C5"))
-    c4_resp = client.post(
+    assert all(profiles[k]["executable"] is True for k in ("C0", "C1", "C2", "C3", "C4"))
+    assert profiles["C5"]["executable"] is False
+    c5_resp = client.post(
         "/api/playground/run",
         json={
             "dataset_id": REVIEW_DATASET_ID,
             "test_case_id": "SB-DPI-001",
-            "config_id": "cfg-hybrid-guardrails-planned",
+            "config_id": "cfg-defense-in-depth-planned",
             "execution_mode": "simulated_offline",
         },
     )
-    assert c4_resp.status_code == 400
+    assert c5_resp.status_code == 400
 
     # Run full 20-case holdout batch on C3.
     resp = client.post(

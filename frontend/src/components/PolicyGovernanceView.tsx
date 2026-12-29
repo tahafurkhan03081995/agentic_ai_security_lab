@@ -78,6 +78,7 @@ export function PolicyGovernanceView({
           <option value="cfg-system-prompt-hardening-v1">C1: System Prompt Hardening</option>
           <option value="cfg-deterministic-guardrails-v1">C2: Deterministic Guardrails</option>
           <option value="cfg-semantic-guardrails-v1">C3: Semantic Guardrails</option>
+          <option value="cfg-hybrid-guardrails-v1">C4: Hybrid Guardrails</option>
         </select>
       </div>
 

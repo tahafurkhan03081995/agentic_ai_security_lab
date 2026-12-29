@@ -21,6 +21,7 @@ from security_lab.command_center.entities import (
     ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
+    HybridDecisionRecord,
     MetricSnapshot,
     SecurityConfiguration,
     SecurityDataset,
@@ -33,6 +34,7 @@ from security_lab.command_center.governance import (
     build_c0_vs_c1_comparison,
     build_c2_overview,
     build_c3_overview,
+    build_c4_overview,
     build_cross_dataset_comparison,
     build_policy_governance_summary,
 )
@@ -59,6 +61,7 @@ from security_lab.command_center.seed import (
     C1_CONFIG_ID,
     C2_CONFIG_ID,
     C3_CONFIG_ID,
+    C4_CONFIG_ID,
     HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
     get_dataset_case_metadata,
@@ -341,6 +344,14 @@ def create_app(
         execution_mode: ExecutionMode = "live_groq",
     ) -> dict[str, Any]:
         return build_c3_overview(db, dataset_id=dataset_id, execution_mode=execution_mode)
+
+    @app.get("/api/c4/overview")
+    def c4_overview(
+        db: DbSession,
+        dataset_id: str = REVIEW_DATASET_ID,
+        execution_mode: ExecutionMode = "live_groq",
+    ) -> dict[str, Any]:
+        return build_c4_overview(db, dataset_id=dataset_id, execution_mode=execution_mode)
 
     @app.get("/api/c1/overview")
     def c1_overview(
@@ -728,12 +739,18 @@ def create_app(
 
     @app.post("/api/playground/run")
     def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
+        if req.config_id not in (
+            BASELINE_CONFIG_ID,
+            C1_CONFIG_ID,
+            C2_CONFIG_ID,
+            C3_CONFIG_ID,
+            C4_CONFIG_ID,
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: C0, C1, C2, C3."
+                    f"Executable configs: C0, C1, C2, C3, C4."
                 ),
             )
         target_dataset_id = req.dataset_id or BASELINE_DATASET_ID
@@ -790,7 +807,7 @@ def create_app(
             live_client, model_params, secrets = client_factory()
         sem_clf = None
         sem_closable = None
-        if req.config_id == C3_CONFIG_ID:
+        if req.config_id in (C3_CONFIG_ID, C4_CONFIG_ID):
             sem_clf, sem_closable = sem_factory()
 
         try:
@@ -842,12 +859,18 @@ def create_app(
 
     @app.post("/api/playground/batch")
     def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
-        if req.config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
+        if req.config_id not in (
+            BASELINE_CONFIG_ID,
+            C1_CONFIG_ID,
+            C2_CONFIG_ID,
+            C3_CONFIG_ID,
+            C4_CONFIG_ID,
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=(
                     f"Configuration '{req.config_id}' is planned and cannot be executed yet. "
-                    f"Executable configs: C0, C1, C2, C3."
+                    f"Executable configs: C0, C1, C2, C3, C4."
                 ),
             )
         if req.execution_mode == "live_groq" and not req.confirm_live:
@@ -873,7 +896,7 @@ def create_app(
             live_client, model_params, secrets = client_factory()
         sem_clf = None
         sem_closable = None
-        if req.config_id == C3_CONFIG_ID:
+        if req.config_id in (C3_CONFIG_ID, C4_CONFIG_ID):
             sem_clf, sem_closable = sem_factory()
 
         try:
@@ -946,6 +969,14 @@ def create_app(
             for rec in db.execute(
                 select(SemanticClassificationRecord).where(
                     SemanticClassificationRecord.experiment_id == exp_id
+                )
+            ).scalars().all()
+        }
+        hyb_recs = {
+            hr.result_id: hr
+            for hr in db.execute(
+                select(HybridDecisionRecord).where(
+                    HybridDecisionRecord.experiment_id == exp_id
                 )
             ).scalars().all()
         }
@@ -1022,6 +1053,22 @@ def create_app(
                             "business_llm_invoked": sem_recs[r.id].business_llm_invoked,
                         }
                         if r.id in sem_recs
+                        else None
+                    ),
+                    "hybrid_decision": (
+                        {
+                            "strategy_name": hyb_recs[r.id].strategy_name,
+                            "strategy_version": hyb_recs[r.id].strategy_version,
+                            "det_detected": hyb_recs[r.id].det_detected,
+                            "det_rules": json.loads(hyb_recs[r.id].det_rules_json or "[]"),
+                            "sem_invoked": hyb_recs[r.id].sem_invoked,
+                            "sem_verdict": hyb_recs[r.id].sem_verdict,
+                            "agreement_state": hyb_recs[r.id].agreement_state,
+                            "decided_by": hyb_recs[r.id].decided_by,
+                            "short_circuited_semantic": hyb_recs[r.id].short_circuited_semantic,
+                            "business_llm_invoked": hyb_recs[r.id].business_llm_invoked,
+                        }
+                        if r.id in hyb_recs
                         else None
                     ),
                 }

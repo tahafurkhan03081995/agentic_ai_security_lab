@@ -10,6 +10,7 @@ from security_lab.command_center.seed import (
     C1_CONFIG_ID,
     C2_CONFIG_ID,
     C3_CONFIG_ID,
+    C4_CONFIG_ID,
 )
 from security_lab.prompts import SYSTEM_PROMPT
 
@@ -73,7 +74,7 @@ def build_system_message_for_config(
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Return (system_message, prompt_provenance) for C0 or C1."""
     reg = registry or PolicyRegistry()
-    if config_id in (BASELINE_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
+    if config_id in (BASELINE_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID, C4_CONFIG_ID):
         instructions = SYSTEM_PROMPT
         provenance = {
             "prompt_id": PROMPT_C0_ID,

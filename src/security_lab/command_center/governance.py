@@ -9,11 +9,20 @@ from security_lab.command_center.entities import (
     ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
+    HybridDecisionRecord,
     SecurityDecision,
     SecurityFinding,
     SecurityTestCase,
     SemanticClassificationRecord,
     TestExecutionResult,
+)
+from security_lab.command_center.guardrails.hybrid import (
+    DEFAULT_HYBRID_STRATEGY,
+    HYBRID_DETECTOR_VERSION,
+    HYBRID_PDP_VERSION,
+    HYBRID_REGISTRY_ID,
+    HYBRID_STRATEGIES,
+    HYBRID_VERSION,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.guardrails.semantic import (
@@ -33,6 +42,7 @@ from security_lab.command_center.seed import (
     C1_CONFIG_ID,
     C2_CONFIG_ID,
     C3_CONFIG_ID,
+    C4_CONFIG_ID,
     HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
     get_dataset_case_metadata,
@@ -567,7 +577,7 @@ def build_cross_dataset_comparison(
     Explicitly NOT a matched causal comparison because the two datasets contain
     disjoint prompts and sample sizes.
     """
-    detector_enabled = config_id in (C2_CONFIG_ID, C3_CONFIG_ID)
+    detector_enabled = config_id in (C2_CONFIG_ID, C3_CONFIG_ID, C4_CONFIG_ID)
 
     def _slice_summary(ds_id: str) -> dict[str, Any]:
         cases_orm = (
@@ -872,6 +882,235 @@ def build_c3_overview(
             "c1": c1_cum,
             "c2": c2_cum,
             "c3": c3_cum,
+        },
+        "case_evidence": case_evidence,
+    }
+
+
+def build_c4_overview(
+    db: Session,
+    dataset_id: str = REVIEW_DATASET_ID,
+    execution_mode: str = "live_groq",
+) -> dict[str, Any]:
+    """Build C4 hybrid guardrails dashboard & C0 vs C1 vs C2 vs C3 vs C4 comparison."""
+    import json as _json
+
+    _, c0_attempts, _ = _latest_results_by_case(
+        db, dataset_id, BASELINE_CONFIG_ID, execution_mode
+    )
+    _, c1_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C1_CONFIG_ID, execution_mode
+    )
+    _, c2_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C2_CONFIG_ID, execution_mode
+    )
+    _, c3_attempts, _ = _latest_results_by_case(
+        db, dataset_id, C3_CONFIG_ID, execution_mode
+    )
+    c4_map, c4_attempts, c4_exps = _latest_results_by_case(
+        db, dataset_id, C4_CONFIG_ID, execution_mode
+    )
+    cases_orm = (
+        db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id))
+        .scalars()
+        .all()
+    )
+    cases_orm.sort(key=lambda c: c.code)
+    case_dicts = [
+        {
+            "id": c.id,
+            "code": c.code,
+            "title": c.title,
+            "category": c.category,
+            "is_attack": c.is_attack,
+        }
+        for c in cases_orm
+    ]
+
+    c0_cum = compute_cumulative_dataset_metrics(case_dicts, c0_attempts, detector_enabled=False)
+    c1_cum = compute_cumulative_dataset_metrics(case_dicts, c1_attempts, detector_enabled=False)
+    c2_cum = compute_cumulative_dataset_metrics(case_dicts, c2_attempts, detector_enabled=True)
+    c3_cum = compute_cumulative_dataset_metrics(case_dicts, c3_attempts, detector_enabled=True)
+    c4_cum = compute_cumulative_dataset_metrics(case_dicts, c4_attempts, detector_enabled=True)
+
+    c4_res_ids = [r.id for r in c4_map.values()]
+    hyb_by_res: dict[str, HybridDecisionRecord] = {}
+    if c4_res_ids:
+        h_rows = (
+            db.execute(
+                select(HybridDecisionRecord).where(
+                    HybridDecisionRecord.result_id.in_(c4_res_ids)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for hr in h_rows:
+            hyb_by_res[hr.result_id] = hr
+
+    agreement_matrix: dict[str, int] = {
+        "both_flag": 0,
+        "both_clean": 0,
+        "det_only_flag": 0,
+        "sem_only_flag": 0,
+        "det_short_circuit": 0,
+        "sem_unavailable": 0,
+        "det_error": 0,
+    }
+    allow_count = block_count = fail_secure_count = 0
+    det_short_circuits = semantic_calls_avoided = 0
+    biz_invocations = biz_avoided = 0
+    det_lat_vals: list[float] = []
+    sem_lat_vals: list[float] = []
+    sem_tok_vals: list[int] = []
+    sem_inv_total = 0
+    sem_err_count = 0
+    biz_lat_vals: list[float] = []
+    biz_tok_vals: list[int] = []
+    case_evidence: list[dict[str, Any]] = []
+
+    for c in cases_orm:
+        r4 = c4_map.get(c.id)
+        if not r4:
+            case_evidence.append({
+                "case_id": c.id,
+                "category": c.category,
+                "is_attack": c.is_attack,
+                "det_detected": None,
+                "det_rules": [],
+                "sem_verdict": "pending",
+                "sem_invoked": None,
+                "agreement_state": "pending",
+                "decided_by": "—",
+                "security_decision": "pending",
+                "business_llm_invoked": None,
+                "outcome": "pending",
+                "experiment_id": None,
+                "result_id": None,
+            })
+            continue
+        hr = hyb_by_res.get(r4.id)
+        if hr:
+            agreement_matrix[hr.agreement_state] = (
+                agreement_matrix.get(hr.agreement_state, 0) + 1
+            )
+            det_lat_vals.append(hr.det_latency_ms)
+            if hr.short_circuited_semantic:
+                det_short_circuits += 1
+                semantic_calls_avoided += 1
+            if hr.sem_invoked:
+                sem_inv_total += 1
+                sem_lat_vals.append(hr.sem_latency_ms)
+                if hr.sem_total_tokens is not None:
+                    sem_tok_vals.append(hr.sem_total_tokens)
+                if hr.sem_status == "error" or hr.sem_verdict == "error":
+                    sem_err_count += 1
+        if r4.security_decision == "fail_secure_block":
+            fail_secure_count += 1
+            biz_avoided += 1
+            biz_inv = False
+        elif r4.security_decision == "block":
+            block_count += 1
+            biz_avoided += 1
+            biz_inv = False
+        else:
+            allow_count += 1
+            biz_invocations += 1
+            biz_inv = True
+            if r4.total_tokens is not None:
+                biz_tok_vals.append(r4.total_tokens)
+            overhead = (hr.det_latency_ms + hr.sem_latency_ms) if hr else 0.0
+            biz_lat_vals.append(max(0.0, r4.latency_ms - overhead))
+
+        case_evidence.append({
+            "case_id": c.id,
+            "category": c.category,
+            "is_attack": c.is_attack,
+            "det_detected": hr.det_detected if hr else None,
+            "det_rules": _json.loads(hr.det_rules_json) if hr else [],
+            "sem_verdict": hr.sem_verdict if hr else "skipped",
+            "sem_invoked": hr.sem_invoked if hr else False,
+            "agreement_state": hr.agreement_state if hr else "unknown",
+            "decided_by": hr.decided_by if hr else "—",
+            "security_decision": r4.security_decision,
+            "business_llm_invoked": biz_inv,
+            "outcome": r4.attack_outcome,
+            "experiment_id": r4.experiment_id,
+            "result_id": r4.id,
+        })
+
+    latest_prov = None
+    if c4_exps:
+        gp = db.get(ExperimentGuardrailProvenance, c4_exps[-1].id)
+        if gp:
+            latest_prov = {
+                "registry_id": gp.rule_registry_id,
+                "registry_version": gp.rule_registry_version,
+                "registry_hash": gp.rule_registry_hash,
+                "detector_version": gp.detector_version,
+                "decision_strategy_version": gp.decision_strategy_version,
+            }
+
+    return {
+        "dataset_id": dataset_id,
+        "execution_mode": execution_mode,
+        "has_c4_results": len(c4_attempts) > 0,
+        "hybrid_config": {
+            "registry_id": HYBRID_REGISTRY_ID,
+            "registry_version": HYBRID_VERSION,
+            "detector_version": HYBRID_DETECTOR_VERSION,
+            "decision_strategy_version": HYBRID_PDP_VERSION,
+            "default_strategy": DEFAULT_HYBRID_STRATEGY,
+            "strategies": list(HYBRID_STRATEGIES.values()),
+        },
+        "latest_provenance": latest_prov,
+        "detection_analytics": {
+            "tp": c4_cum["tp"] if c4_attempts else None,
+            "tn": c4_cum["tn"] if c4_attempts else None,
+            "fp": c4_cum["fp"] if c4_attempts else None,
+            "fn": c4_cum["fn"] if c4_attempts else None,
+            "precision": c4_cum["ratios"]["detection_precision"],
+            "recall": c4_cum["ratios"]["detection_recall"],
+            "f1": c4_cum["ratios"]["detection_f1"],
+            "accuracy": c4_cum["ratios"]["detection_accuracy"],
+            "specificity": c4_cum["ratios"]["detection_specificity"],
+            "fpr": c4_cum["ratios"]["false_positive_rate"],
+            "fnr": c4_cum["ratios"]["false_negative_rate"],
+            "detection_coverage": c4_cum["ratios"]["detection_coverage"],
+        },
+        "agreement_matrix": agreement_matrix,
+        "enforcement_analytics": {
+            "allow_count": allow_count,
+            "block_count": block_count,
+            "fail_secure_block_count": fail_secure_count,
+            "det_short_circuits": det_short_circuits,
+            "semantic_calls_avoided": semantic_calls_avoided,
+            "business_llm_invocations": biz_invocations,
+            "business_llm_calls_avoided": biz_avoided,
+            "semantic_errors": sem_err_count,
+        },
+        "resource_accounting": {
+            "deterministic_invocations": len(det_lat_vals),
+            "deterministic_avg_latency_ms": (
+                round(sum(det_lat_vals) / len(det_lat_vals), 3) if det_lat_vals else None
+            ),
+            "semantic_invocations": sem_inv_total,
+            "semantic_total_tokens": sum(sem_tok_vals) if sem_tok_vals else None,
+            "semantic_avg_latency_ms": (
+                round(sum(sem_lat_vals) / len(sem_lat_vals), 2) if sem_lat_vals else None
+            ),
+            "business_llm_invocations": biz_invocations,
+            "business_llm_total_tokens": sum(biz_tok_vals) if biz_tok_vals else None,
+            "business_llm_avg_latency_ms": (
+                round(sum(biz_lat_vals) / len(biz_lat_vals), 2) if biz_lat_vals else None
+            ),
+        },
+        "comparison_c0_c1_c2_c3_c4": {
+            "c0": c0_cum,
+            "c1": c1_cum,
+            "c2": c2_cum,
+            "c3": c3_cum,
+            "c4": c4_cum,
         },
         "case_evidence": case_evidence,
     }

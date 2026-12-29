@@ -50,6 +50,8 @@ C2_CONFIG_VERSION = "1.0.0"
 C3_CONFIG_ID = "cfg-semantic-guardrails-v1"
 C3_CONFIG_VERSION = "1.0.0"
 C3_CLASSIFIER_MODEL = "openai/gpt-oss-safeguard-20b"
+C4_CONFIG_ID = "cfg-hybrid-guardrails-v1"
+C4_CONFIG_VERSION = "1.0.0"
 
 
 def git_info(cwd: Path = ROOT) -> tuple[str, str]:
@@ -238,6 +240,33 @@ def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> 
             policy_version="1.0.0",
             git_commit=commit,
             enabled_controls_json=json.dumps(["semantic_input_guardrail"]),
+            is_immutable=True,
+        ),
+        SecurityConfiguration(
+            id=C4_CONFIG_ID,
+            name="Hybrid Guardrails",
+            version=C4_CONFIG_VERSION,
+            config_type="hybrid_guardrails",
+            description=(
+                "Policy-driven hybrid input guardrail (C4) combining C2 deterministic rules "
+                f"and C3 {C3_CLASSIFIER_MODEL} semantic classification with original C0 prompt. "
+                "Default strategy: deterministic_first_short_circuit v1.0.0."
+            ),
+            model_name=model_name,
+            model_params_json=json.dumps({
+                "temperature": 0.0,
+                "max_output_tokens": 512,
+                "classifier_model": C3_CLASSIFIER_MODEL,
+                "hybrid_strategy": "deterministic_first_short_circuit",
+                "decision_mode": "categorical",
+                "block_threshold": 0.7,
+            }),
+            policy_version="1.0.0",
+            git_commit=commit,
+            enabled_controls_json=json.dumps([
+                "deterministic_input_guardrail",
+                "semantic_input_guardrail",
+            ]),
             is_immutable=True,
         ),
     ]

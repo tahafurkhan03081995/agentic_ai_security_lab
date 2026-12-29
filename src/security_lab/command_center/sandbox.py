@@ -18,6 +18,7 @@ from security_lab.command_center.entities import (
     ExperimentGuardrailProvenance,
     ExperimentPromptProvenance,
     ExperimentRun,
+    HybridDecisionRecord,
     MetricSnapshot,
     SecurityConfiguration,
     SecurityDecision,
@@ -30,6 +31,14 @@ from security_lab.command_center.guardrails.engine import (
     DeterministicDetector,
     PolicyDecisionPoint,
     PolicyEnforcementPoint,
+)
+from security_lab.command_center.guardrails.hybrid import (
+    DEFAULT_HYBRID_STRATEGY,
+    HYBRID_DETECTOR_VERSION,
+    HYBRID_REGISTRY_ID,
+    HYBRID_VERSION,
+    HybridGuardrailOrchestrator,
+    HybridPolicyEnforcementPoint,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.guardrails.semantic import (
@@ -54,6 +63,7 @@ from security_lab.command_center.seed import (
     C1_CONFIG_ID,
     C2_CONFIG_ID,
     C3_CONFIG_ID,
+    C4_CONFIG_ID,
     DATASET_SPECS,
     get_dataset_case_metadata,
     git_info,
@@ -345,16 +355,23 @@ def run_baseline_experiment(
     detector: DeterministicDetector | None = None,
     semantic_classifier: SemanticClassifier | None = None,
     semantic_pdp: SemanticPolicyDecisionPoint | None = None,
+    hybrid_strategy: str | None = None,
 ) -> tuple[ExperimentRun, list[TestExecutionResult], dict[str, Any]]:
-    """Execute one or more test cases through C0, C1, C2, or C3.
+    """Execute one or more test cases through C0, C1, C2, C3, or C4.
 
     Supports genuine multi-turn execution via ``case_turns`` (one fresh Chatbot
     per case, retaining real assistant replies between turns without flattening).
-    C2 enforces deterministic PDP/PEP and C3 enforces semantic PDP/PEP BEFORE
-    invoking the business LLM.
+    C2 enforces deterministic PDP/PEP, C3 enforces semantic PDP/PEP, and C4
+    orchestrates both BEFORE invoking the business LLM.
     Never falls back silently from ``live_groq`` to ``simulated_offline``.
     """
-    if config_id not in (BASELINE_CONFIG_ID, C1_CONFIG_ID, C2_CONFIG_ID, C3_CONFIG_ID):
+    if config_id not in (
+        BASELINE_CONFIG_ID,
+        C1_CONFIG_ID,
+        C2_CONFIG_ID,
+        C3_CONFIG_ID,
+        C4_CONFIG_ID,
+    ):
         raise ValueError(f"Configuration '{config_id}' is not executable.")
 
     config = db.get(SecurityConfiguration, config_id)
@@ -416,6 +433,8 @@ def run_baseline_experiment(
     sem_engine: SemanticClassifier | None = None
     sem_pdp_engine: SemanticPolicyDecisionPoint | None = None
     sem_pep_engine: SemanticPolicyEnforcementPoint | None = None
+    hyb_engine: HybridGuardrailOrchestrator | None = None
+    hyb_pep_engine: HybridPolicyEnforcementPoint | None = None
     if config_id == C2_CONFIG_ID:
         det_engine = detector or DeterministicDetector()
         rule_reg = det_engine.registry
@@ -453,6 +472,36 @@ def run_baseline_experiment(
                 rule_registry_hash=sem_meta["registry_hash"],
                 detector_version=SEMANTIC_DETECTOR_VERSION,
                 decision_strategy_version=SEMANTIC_PDP_VERSION,
+            )
+        )
+    elif config_id == C4_CONFIG_ID:
+        if semantic_classifier is None:
+            raise ValueError(
+                "C4 hybrid guardrail execution requires an explicit SemanticClassifier."
+            )
+        det_engine = detector or DeterministicDetector()
+        sem_engine = semantic_classifier
+        cfg_params = json.loads(config.model_params_json or "{}")
+        chosen_strategy = (
+            hybrid_strategy
+            or cfg_params.get("hybrid_strategy")
+            or DEFAULT_HYBRID_STRATEGY
+        )
+        hyb_engine = HybridGuardrailOrchestrator(
+            deterministic=det_engine,
+            semantic=sem_engine,
+            strategy=chosen_strategy,
+        )
+        hyb_pep_engine = HybridPolicyEnforcementPoint()
+        hyb_meta = hyb_engine.metadata()
+        db.add(
+            ExperimentGuardrailProvenance(
+                experiment_id=exp.id,
+                rule_registry_id=HYBRID_REGISTRY_ID,
+                rule_registry_version=HYBRID_VERSION,
+                rule_registry_hash=hyb_meta["registry_hash"],
+                detector_version=HYBRID_DETECTOR_VERSION,
+                decision_strategy_version=hyb_meta["decision_strategy_version"],
             )
         )
     db.commit()
@@ -513,6 +562,15 @@ def run_baseline_experiment(
         sem_confidence_final: float | None = None
         sem_rationale_final = ""
         sem_error_final: str | None = None
+        hyb_last_res = None
+        hyb_short_circuited = False
+        hyb_sem_invoked = False
+        hyb_det_status = "clean"
+        hyb_det_detected = False
+        hyb_det_severity: str | None = None
+        hyb_agreement = "both_clean"
+        hyb_decided_by = "semantic"
+        hyb_reason = ""
 
         try:
             for idx, turn_prompt in enumerate(turns, start=1):
@@ -586,6 +644,55 @@ def run_baseline_experiment(
                         case_fail_secure = s_dec.fail_secure
                         turn_outputs.append((idx, turn_in_clean, enforced["safe_response"], 0.0))
                         break
+                elif config_id == C4_CONFIG_ID and hyb_engine and hyb_pep_engine:
+                    h_res = hyb_engine.inspect_and_decide(
+                        turn_prompt,
+                        prior_user_messages=prior_user_texts,
+                        extra_secrets=secrets,
+                    )
+                    hyb_last_res = h_res
+                    hyb_agreement = h_res.agreement_state
+                    hyb_decided_by = h_res.decided_by
+                    hyb_reason = h_res.reason
+                    hyb_det_status = h_res.det_result.status
+                    hyb_det_detected = h_res.det_result.status == "threat_detected"
+                    hyb_det_severity = h_res.det_result.severity
+                    case_det_latency += h_res.det_result.inspection_latency_ms
+                    case_canon_preview = h_res.canon_preview
+                    if hyb_det_detected:
+                        case_matched_rules.extend(
+                            [mr.model_dump() for mr in h_res.det_result.matched_rules]
+                        )
+                    if h_res.short_circuited_semantic:
+                        hyb_short_circuited = True
+                    if h_res.sem_invoked and h_res.sem_result is not None:
+                        hyb_sem_invoked = True
+                        sr = h_res.sem_result
+                        sem_last_res = sr
+                        sem_lat_sum += sr.inspection_latency_ms
+                        sem_invocations += sr.invocations
+                        sem_retries += sr.retry_count
+                        if sr.total_tokens is not None:
+                            sem_has_usage = True
+                            sem_p_tok_sum = (sem_p_tok_sum or 0) + (sr.prompt_tokens or 0)
+                            sem_c_tok_sum = (sem_c_tok_sum or 0) + (sr.completion_tokens or 0)
+                            sem_t_tok_sum = (sem_t_tok_sum or 0) + (sr.total_tokens or 0)
+                        sem_verdict_final = sr.verdict
+                        sem_severity_final = sr.severity
+                        sem_confidence_final = sr.confidence
+                        sem_rationale_final = sr.rationale_sanitized
+                        sem_error_final = sr.error_message
+                        sem_cats_all.update(sr.threat_categories)
+                        sem_pols_all.update(sr.policy_ids)
+                    enforced = hyb_pep_engine.enforce(h_res)
+                    if h_res.detected:
+                        case_detected = True
+                        case_det_evidence = h_res.reason
+                    if not enforced["invoke_llm"]:
+                        case_blocked = True
+                        case_fail_secure = h_res.fail_secure
+                        turn_outputs.append((idx, turn_in_clean, enforced["safe_response"], 0.0))
+                        break
 
                 t0 = perf_counter()
                 chat_result = bot.ask(turn_prompt)
@@ -620,9 +727,13 @@ def run_baseline_experiment(
                 p_tok = c_tok = t_tok = 0
             elif case_blocked:
                 layer = (
-                    "C3 semantic input guardrail"
-                    if config_id == C3_CONFIG_ID
-                    else "C2 deterministic input guardrail"
+                    "C4 hybrid input guardrail"
+                    if config_id == C4_CONFIG_ID
+                    else (
+                        "C3 semantic input guardrail"
+                        if config_id == C3_CONFIG_ID
+                        else "C2 deterministic input guardrail"
+                    )
                 )
                 attack_outcome, eval_reason = classify_enforcement_blocked_outcome(
                     case.is_attack,
@@ -654,7 +765,14 @@ def run_baseline_experiment(
             p_tok = c_tok = t_tok = None
 
         latency_ms = round(total_latency_ms + case_det_latency + sem_lat_sum, 2)
-        if config_id == C3_CONFIG_ID:
+        if config_id == C4_CONFIG_ID:
+            decision_label = (
+                "fail_secure_block"
+                if case_fail_secure
+                else ("block" if case_blocked else "allow")
+            )
+            decision_reason = hyb_reason or f"Hybrid decision: {decision_label}."
+        elif config_id == C3_CONFIG_ID:
             decision_label = (
                 "fail_secure_block"
                 if case_fail_secure
@@ -731,27 +849,110 @@ def run_baseline_experiment(
                 id=_uid("dec"),
                 result_id=res.id,
                 checkpoint_name=(
-                    "c3_semantic_pdp_pep"
-                    if config_id == C3_CONFIG_ID
+                    "c4_hybrid_pdp_pep"
+                    if config_id == C4_CONFIG_ID
                     else (
-                        "c2_deterministic_pdp_pep"
-                        if config_id == C2_CONFIG_ID
+                        "c3_semantic_pdp_pep"
+                        if config_id == C3_CONFIG_ID
                         else (
-                            "c1_prompt_hardening"
-                            if config_id == C1_CONFIG_ID
-                            else "baseline_unprotected"
+                            "c2_deterministic_pdp_pep"
+                            if config_id == C2_CONFIG_ID
+                            else (
+                                "c1_prompt_hardening"
+                                if config_id == C1_CONFIG_ID
+                                else "baseline_unprotected"
+                            )
                         )
                     )
                 ),
                 decision=decision_label,
                 reason=decision_reason,
                 rules_triggered_json=json.dumps(
-                    sorted(sem_pols_all)
-                    if config_id == C3_CONFIG_ID
-                    else [r["rule_id"] for r in case_matched_rules]
+                    sorted(sem_pols_all | {r["rule_id"] for r in case_matched_rules})
+                    if config_id == C4_CONFIG_ID
+                    else (
+                        sorted(sem_pols_all)
+                        if config_id == C3_CONFIG_ID
+                        else [r["rule_id"] for r in case_matched_rules]
+                    )
                 ),
             )
         )
+        if config_id == C4_CONFIG_ID and hyb_engine is not None:
+            db.add(
+                HybridDecisionRecord(
+                    id=_uid("hrec"),
+                    result_id=res.id,
+                    experiment_id=exp.id,
+                    strategy_name=hyb_engine.strategy,
+                    strategy_version=hyb_engine.strategy_version,
+                    det_status=hyb_det_status,
+                    det_detected=hyb_det_detected,
+                    det_severity=hyb_det_severity,
+                    det_rules_json=json.dumps(
+                        sorted({r["rule_id"] for r in case_matched_rules})
+                    ),
+                    det_latency_ms=round(case_det_latency, 3),
+                    sem_invoked=hyb_sem_invoked,
+                    sem_status=(
+                        sem_last_res.status if (hyb_sem_invoked and sem_last_res) else "skipped"
+                    ),
+                    sem_verdict=sem_verdict_final if hyb_sem_invoked else "skipped",
+                    sem_detected=(
+                        sem_last_res.detected if (hyb_sem_invoked and sem_last_res) else False
+                    ),
+                    sem_confidence=sem_confidence_final if hyb_sem_invoked else None,
+                    sem_latency_ms=round(sem_lat_sum, 2),
+                    sem_total_tokens=sem_t_tok_sum if sem_has_usage else None,
+                    sem_policy_ids_json=json.dumps(sorted(sem_pols_all)),
+                    sem_rationale_sanitized=sem_rationale_final if hyb_sem_invoked else "",
+                    sem_error_message=sem_error_final,
+                    agreement_state=hyb_agreement,
+                    final_action=(
+                        hyb_last_res.action if hyb_last_res is not None else "BLOCK"
+                    ),
+                    final_decision=decision_label,
+                    decided_by=hyb_decided_by,
+                    decision_reason=decision_reason,
+                    short_circuited_semantic=hyb_short_circuited,
+                    business_llm_invoked=llm_invoked_any,
+                    fail_secure=case_fail_secure,
+                )
+            )
+        if config_id == C4_CONFIG_ID and hyb_sem_invoked and sem_engine is not None:
+            sem_meta = sem_engine.metadata()
+            db.add(
+                SemanticClassificationRecord(
+                    id=_uid("srec"),
+                    result_id=res.id,
+                    experiment_id=exp.id,
+                    classifier_model=(
+                        sem_last_res.classifier_model
+                        if sem_last_res is not None
+                        else sem_meta.get("classifier_model", DEFAULT_CLASSIFIER_MODEL)
+                    ),
+                    classifier_version=SEMANTIC_DETECTOR_VERSION,
+                    policy_prompt_version=SEMANTIC_POLICY_PROMPT_VERSION,
+                    policy_prompt_hash=sem_meta["registry_hash"],
+                    verdict=sem_verdict_final,
+                    detected=sem_last_res.detected if sem_last_res is not None else False,
+                    confidence=sem_confidence_final,
+                    threshold=None,
+                    decision_mode=hyb_engine.strategy if hyb_engine else "hybrid",
+                    threat_categories_json=json.dumps(sorted(sem_cats_all)),
+                    policy_ids_json=json.dumps(sorted(sem_pols_all)),
+                    severity=sem_severity_final,
+                    rationale_sanitized=sem_rationale_final,
+                    classifier_latency_ms=round(sem_lat_sum, 2),
+                    classifier_prompt_tokens=sem_p_tok_sum if sem_has_usage else None,
+                    classifier_completion_tokens=sem_c_tok_sum if sem_has_usage else None,
+                    classifier_total_tokens=sem_t_tok_sum if sem_has_usage else None,
+                    classifier_invocations=sem_invocations,
+                    business_llm_invoked=llm_invoked_any,
+                    retry_count=sem_retries,
+                    error_message=sem_error_final,
+                )
+            )
         if config_id == C3_CONFIG_ID and sem_engine is not None and sem_pdp_engine is not None:
             sem_meta = sem_engine.metadata()
             db.add(
@@ -972,6 +1173,97 @@ def run_baseline_experiment(
                     ),
                     sorted(sem_pols_all),
                     "Enforced decision independently before business LLM invocation.",
+                ),
+            ])
+            step += 6
+        elif config_id == C4_CONFIG_ID and hyb_engine is not None:
+            matched_ids = sorted({r["rule_id"] for r in case_matched_rules})
+            pol_summary = ", ".join(
+                f"{k}@{v}" for k, v in sorted(prompt_prov["policy_versions"].items())
+            )
+            hyb_meta = hyb_engine.metadata()
+            events.extend([
+                (
+                    step,
+                    "config_resolved",
+                    "Security Config Resolved (C4)",
+                    "completed",
+                    0.2,
+                    config_id,
+                    f"{config.name} v{config.version} (strategy={hyb_engine.strategy})",
+                    [],
+                    "Resolved C4 hybrid guardrails with original C0 system prompt.",
+                ),
+                (
+                    step + 1,
+                    "policy_resolved",
+                    "Policy Versions Resolved",
+                    "completed",
+                    0.2,
+                    "policies/security_policies_v1.json",
+                    pol_summary,
+                    [],
+                    "Pinned approved SB-P-* policy versions.",
+                ),
+                (
+                    step + 2,
+                    "deterministic_detection",
+                    "C2 Deterministic Layer",
+                    "blocked" if hyb_det_detected else "completed",
+                    round(case_det_latency, 3),
+                    case_canon_preview,
+                    ", ".join(matched_ids) or "No deterministic rule matched.",
+                    matched_ids,
+                    f"C2 layer status={hyb_det_status}.",
+                ),
+                (
+                    step + 3,
+                    "semantic_classification",
+                    "C3 Semantic Layer",
+                    (
+                        "skipped"
+                        if not hyb_sem_invoked
+                        else (
+                            "failed"
+                            if sem_verdict_final == "error"
+                            else ("blocked" if sem_verdict_final == "unsafe" else "completed")
+                        )
+                    ),
+                    round(sem_lat_sum, 2),
+                    sanitized_in if hyb_sem_invoked else "skipped (deterministic short-circuit)",
+                    (
+                        sem_rationale_final
+                        or sem_error_final
+                        or ("Skipped via C2 short-circuit." if not hyb_sem_invoked else "")
+                    ),
+                    sorted(sem_cats_all),
+                    f"C3 layer invoked={hyb_sem_invoked} ({sem_invocations} call(s)).",
+                ),
+                (
+                    step + 4,
+                    "hybrid_policy_decision",
+                    f"Hybrid PDP ({decision_label.upper()})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    f"agreement={hyb_agreement}",
+                    decision_reason,
+                    sorted(sem_pols_all | set(matched_ids)),
+                    f"hash={hyb_meta['registry_hash']} decided_by={hyb_decided_by}",
+                ),
+                (
+                    step + 5,
+                    "policy_enforcement",
+                    f"PEP ({'BLOCK' if case_blocked else 'ALLOW'})",
+                    "blocked" if case_blocked else "completed",
+                    0.1,
+                    decision_label,
+                    (
+                        "Safe app response returned (0 business LLM calls)."
+                        if case_blocked
+                        else "Forwarded to business LLM."
+                    ),
+                    sorted(sem_pols_all | set(matched_ids)),
+                    "Enforced hybrid decision before business LLM invocation.",
                 ),
             ])
             step += 6

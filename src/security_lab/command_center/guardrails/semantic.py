@@ -361,7 +361,9 @@ class SemanticClassifier:
                 )
             except (ValidationError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
                 last_error = sanitize_text(str(exc), extra_secrets=extra_secrets, max_chars=300)
-                # Do not retry rate-limit exhaustion infinitely; max_retries is bounded <= 2.
+                # Do not immediately retry rate-limit errors (would double TPM pressure).
+                if "rate limit" in last_error.lower():
+                    break
                 if attempt < self.max_retries:
                     continue
 

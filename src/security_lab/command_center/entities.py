@@ -262,3 +262,39 @@ class SemanticClassificationRecord(Base):
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class HybridDecisionRecord(Base):
+    """Persisted C4 hybrid decision linking independent C2 and C3 detector verdicts."""
+
+    __tablename__ = "hybrid_decision_records"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    result_id: Mapped[str] = mapped_column(ForeignKey("test_execution_results.id"), index=True)
+    experiment_id: Mapped[str] = mapped_column(ForeignKey("experiment_runs.id"), index=True)
+    strategy_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    strategy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    det_status: Mapped[str] = mapped_column(String(32), default="clean")
+    det_detected: Mapped[bool] = mapped_column(Boolean, default=False)
+    det_severity: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    det_rules_json: Mapped[str] = mapped_column(Text, default="[]")
+    det_latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    sem_invoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    sem_status: Mapped[str] = mapped_column(String(32), default="skipped")
+    sem_verdict: Mapped[str] = mapped_column(String(32), default="skipped")
+    sem_detected: Mapped[bool] = mapped_column(Boolean, default=False)
+    sem_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sem_latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    sem_total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sem_policy_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    sem_rationale_sanitized: Mapped[str] = mapped_column(Text, default="")
+    sem_error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    agreement_state: Mapped[str] = mapped_column(String(32), nullable=False)
+    final_action: Mapped[str] = mapped_column(String(16), nullable=False)
+    final_decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    decided_by: Mapped[str] = mapped_column(String(32), nullable=False)
+    decision_reason: Mapped[str] = mapped_column(Text, default="")
+    short_circuited_semantic: Mapped[bool] = mapped_column(Boolean, default=False)
+    business_llm_invoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    fail_secure: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
