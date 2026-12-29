@@ -187,11 +187,14 @@ def build_monitoring_ops(
             continue
         filtered_results.append(r)
 
-    # Deduplicate latest attempt per registered case for cumulative posture/coverage.
+    # Prefer latest non-error attempt per registered case for cumulative posture/coverage
+    # so a transient retry error never discards earlier valid completed evidence.
     latest_by_case: dict[str, TestExecutionResult] = {}
     attempts_by_case: dict[str, int] = {}
     for r in filtered_results:
-        latest_by_case[r.test_case_id] = r
+        prev = latest_by_case.get(r.test_case_id)
+        if prev is None or prev.execution_status == "error" or r.execution_status != "error":
+            latest_by_case[r.test_case_id] = r
         attempts_by_case[r.test_case_id] = attempts_by_case.get(r.test_case_id, 0) + 1
 
     relevant_cases = [

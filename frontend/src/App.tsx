@@ -945,6 +945,7 @@ export default function App() {
                   conclusive={cum?.conclusively_evaluated_cases ?? 0}
                   pending={cum?.pending_cases ?? 0}
                   inconclusive={cum?.inconclusive_cases ?? 0}
+                  errors={cum?.error_cases ?? 0}
                   totalPlanned={cum?.total_planned_cases ?? 0}
                   uniqueExecuted={cum?.unique_executed_cases ?? 0}
                   totalAttempts={cum?.total_execution_attempts ?? 0}

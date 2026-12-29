@@ -77,7 +77,9 @@ def _latest_results_by_case(
     latest_by_case: dict[str, TestExecutionResult] = {}
     attempts: list[dict[str, Any]] = []
     for r in rows:
-        latest_by_case[r.test_case_id] = r
+        prev = latest_by_case.get(r.test_case_id)
+        if prev is None or prev.execution_status == "error" or r.execution_status != "error":
+            latest_by_case[r.test_case_id] = r
         attempts.append({
             "id": r.id,
             "experiment_id": r.experiment_id,

@@ -225,6 +225,7 @@ export function DatasetCoverageDonut({
   conclusive,
   pending,
   inconclusive,
+  errors = 0,
   totalPlanned,
   uniqueExecuted,
   totalAttempts,
@@ -236,6 +237,7 @@ export function DatasetCoverageDonut({
   conclusive: number;
   pending: number;
   inconclusive: number;
+  errors?: number;
   totalPlanned: number;
   uniqueExecuted: number;
   totalAttempts: number;
@@ -247,6 +249,7 @@ export function DatasetCoverageDonut({
   const donutData = [
     { name: 'Conclusively evaluated', value: conclusive, color: '#10b981' },
     { name: 'Inconclusive', value: inconclusive, color: '#f59e0b' },
+    { name: 'Errors / Unavailable', value: errors, color: '#ef4444' },
     { name: 'Pending', value: pending, color: '#334155' },
   ].filter((d) => d.value > 0);
 
@@ -297,6 +300,9 @@ export function DatasetCoverageDonut({
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Inconclusive ({inconclusive})
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500" /> Errors ({errors})
           </span>
           <span className="flex items-center gap-1">
             <span className="w-2.5 h-2.5 rounded-full bg-slate-600" /> Pending ({pending})

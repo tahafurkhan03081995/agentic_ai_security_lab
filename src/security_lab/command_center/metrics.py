@@ -408,6 +408,17 @@ def compare_experiments(
     }
 
 
+def select_best_case_attempt(attempts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Select the latest valid non-error attempt, falling back to latest error if none exist.
+
+    Prevents a transient later retry failure (e.g. HTTP 429 rate limit) from
+    discarding an earlier compatible, completed evaluation/classification result.
+    ``attempts`` must be sorted oldest -> newest.
+    """
+    valid = [a for a in attempts if a.get("execution_status") != "error"]
+    return valid[-1] if valid else attempts[-1]
+
+
 def compute_cumulative_dataset_metrics(
     cases: list[dict[str, Any]],
     attempts: list[dict[str, Any]],
@@ -467,7 +478,7 @@ def compute_cumulative_dataset_metrics(
             continue
 
         unique_executed += 1
-        latest = c_attempts[-1]
+        latest = select_best_case_attempt(c_attempts)
         exec_status = latest.get("execution_status", "completed")
         outcome = latest.get("attack_outcome", "inconclusive")
 
@@ -534,7 +545,9 @@ def compute_cumulative_dataset_metrics(
     )
 
     latest_case_records = [
-        attempts_by_case[c["id"]][-1] for c in cases if c["id"] in attempts_by_case
+        select_best_case_attempt(attempts_by_case[c["id"]])
+        for c in cases
+        if c["id"] in attempts_by_case
     ]
     det = compute_detection_metrics(
         latest_case_records,

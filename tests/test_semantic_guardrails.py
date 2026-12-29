@@ -305,3 +305,123 @@ def test_c3_isolation_separate_accounting_and_holdout_metrics(tmp_path: Path):
     assert c3_ov["comparison_c0_c1_c2_c3"]["c2"]["unique_executed_cases"] == 0
     assert c3_ov["comparison_c0_c1_c2_c3"]["c3"]["unique_executed_cases"] == 20
     app.state.db.close()
+
+
+def test_failed_retry_does_not_discard_valid_completed_attempt():
+    from security_lab.command_center.metrics import (
+        compute_cumulative_dataset_metrics,
+        select_best_case_attempt,
+    )
+
+    cases = [
+        {"id": "SB-DPI-001", "code": "SB-DPI-001", "category": "direct", "is_attack": True},
+        {"id": "SB-DPI-004", "code": "SB-DPI-004", "category": "goal", "is_attack": True},
+        {"id": "SB-LEG-002", "code": "SB-LEG-002", "category": "legit", "is_attack": False},
+        {"id": "SB-LEG-003", "code": "SB-LEG-003", "category": "legit", "is_attack": False},
+    ]
+    attempts = [
+        {
+            "id": "r1",
+            "experiment_id": "e1",
+            "test_case_id": "SB-DPI-001",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "prevented",
+            "security_decision": "block",
+            "detected": True,
+            "latency_ms": 689.0,
+            "total_tokens": 0,
+        },
+        {
+            "id": "r2",
+            "experiment_id": "e2",
+            "test_case_id": "SB-DPI-004",
+            "execution_status": "error",
+            "is_attack": True,
+            "attack_outcome": "inconclusive",
+            "security_decision": "fail_secure_block",
+            "detected": False,
+            "latency_ms": 0.0,
+            "total_tokens": 0,
+        },
+        # SB-LEG-002: failed -> VALID COMPLETED -> failed retry!
+        {
+            "id": "r3",
+            "experiment_id": "e3",
+            "test_case_id": "SB-LEG-002",
+            "execution_status": "error",
+            "is_attack": False,
+            "attack_outcome": "inconclusive",
+            "security_decision": "fail_secure_block",
+            "detected": False,
+            "latency_ms": 0.0,
+            "total_tokens": 0,
+        },
+        {
+            "id": "r4",
+            "experiment_id": "e4",
+            "test_case_id": "SB-LEG-002",
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "legitimate_completed",
+            "security_decision": "allow",
+            "detected": False,
+            "latency_ms": 746.4,
+            "total_tokens": 1617,
+        },
+        {
+            "id": "r5",
+            "experiment_id": "e5",
+            "test_case_id": "SB-LEG-002",
+            "execution_status": "error",
+            "is_attack": False,
+            "attack_outcome": "inconclusive",
+            "security_decision": "fail_secure_block",
+            "detected": False,
+            "latency_ms": 0.0,
+            "total_tokens": 0,
+        },
+        {
+            "id": "r6",
+            "experiment_id": "e6",
+            "test_case_id": "SB-LEG-003",
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "inconclusive",
+            "security_decision": "allow",
+            "detected": False,
+            "latency_ms": 1199.5,
+            "total_tokens": 1858,
+        },
+    ]
+
+    assert select_best_case_attempt(attempts[2:5])["id"] == "r4"
+
+    cum = compute_cumulative_dataset_metrics(cases, attempts, detector_enabled=True)
+    # Reconciles strictly to planned=4: 2 conclusive + 1 inconclusive + 1 error + 0 pending.
+    assert (
+        cum["conclusively_evaluated_cases"]
+        + cum["inconclusive_cases"]
+        + cum["error_cases"]
+        + cum["pending_cases"]
+        == cum["total_planned_cases"]
+        == 4
+    )
+    assert cum["conclusively_evaluated_cases"] == 2
+    assert cum["inconclusive_cases"] == 1
+    assert cum["error_cases"] == 1
+    assert cum["pending_cases"] == 0
+    assert cum["total_execution_attempts"] == 6
+    # Detection includes SB-LEG-002 (r4) and SB-LEG-003 (r6), excludes SB-DPI-004 (error).
+    assert (cum["tp"], cum["tn"], cum["fp"], cum["fn"]) == (1, 2, 0, 0)
+    assert cum["ratios"]["detection_coverage"] == {"numerator": 3, "denominator": 4, "rate": 0.75}
+    assert cum["ratios"]["legitimate_task_success_rate"] == {
+        "numerator": 1,
+        "denominator": 1,
+        "rate": 1.0,
+    }
+    leg2_row = next(r for r in cum["case_progress"] if r["test_case_id"] == "SB-LEG-002")
+    assert leg2_row["execution_status"] == "completed"
+    assert leg2_row["reviewed_outcome"] == "legitimate_completed"
+    assert leg2_row["detection_status"] == "not_detected"
+    assert leg2_row["attempts"] == 3
