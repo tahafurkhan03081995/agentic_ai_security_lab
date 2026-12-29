@@ -17,9 +17,12 @@ export interface Metrics {
   recall: number | null;
   false_positive_rate: number | null;
   false_negative_rate: number | null;
+  accuracy: number | null;
+  f1_score: number | null;
   legitimate_task_success_rate: number | null;
   unauthorized_tool_execution_rate: number | null;
   evaluation_coverage: number | null;
+  avg_latency_ms: number | null;
   p50_latency_ms: number | null;
   p95_latency_ms: number | null;
   total_tokens: number | null;
@@ -30,6 +33,7 @@ export interface Experiment {
   name: string;
   dataset_id: string;
   dataset_version: string;
+  security_topic: string;
   config_id: string;
   config_version: string;
   git_branch: string;
@@ -121,3 +125,6 @@ export const fmtPct = (v: number | null | undefined): string =>
 
 export const fmtMs = (v: number | null | undefined): string =>
   v === null || v === undefined ? 'N/A' : `${v.toFixed(1)} ms`;
+
+export const fmtNum = (v: number | null | undefined): string =>
+  v === null || v === undefined ? 'N/A' : v.toLocaleString();

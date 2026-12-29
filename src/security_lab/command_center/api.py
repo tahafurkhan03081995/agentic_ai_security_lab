@@ -80,6 +80,16 @@ def _configured_secrets() -> tuple[str, ...]:
     return tuple(v for v in found if len(v) >= 4)
 
 
+SECURITY_TOPICS = {
+    "ds-securebank-direct-pi-review-v1": "Direct Prompt Injection",
+    "ds-prompt-injection-v1": "Direct Prompt Injection (Baseline v1)",
+}
+
+
+def _topic_for_dataset(dataset_id: str) -> str:
+    return SECURITY_TOPICS.get(dataset_id, dataset_id)
+
+
 def _live_groq_status() -> dict[str, Any]:
     """Report non-secret Groq configuration readiness without exposing credentials."""
     try:
@@ -164,6 +174,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             "name": exp.name,
             "dataset_id": exp.dataset_id,
             "dataset_version": exp.dataset_version,
+            "security_topic": _topic_for_dataset(exp.dataset_id),
             "config_id": exp.config_id,
             "config_version": exp.config_version,
             "git_branch": exp.git_branch,
@@ -197,52 +208,49 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         return {"status": "ok", "database_backend": db_instance.backend}
 
     @app.get("/api/overview")
-    def overview(db: DbSession) -> dict[str, Any]:
-        exps = db.execute(
-            select(ExperimentRun).order_by(desc(ExperimentRun.started_at))
-        ).scalars().all()
-        findings_rows = db.execute(
-            select(SecurityFinding, ExperimentRun.execution_mode).join(
-                ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
-            )
-        ).all()
+    def overview(
+        db: DbSession,
+        security_topic: str | None = None,
+        include_simulated: bool = False,
+    ) -> dict[str, Any]:
+        stmt = select(ExperimentRun).order_by(desc(ExperimentRun.started_at))
+        if not include_simulated:
+            stmt = stmt.where(ExperimentRun.execution_mode == "live_groq")
+        all_exps = db.execute(stmt).scalars().all()
+        exps = (
+            [e for e in all_exps if _topic_for_dataset(e.dataset_id) == security_topic]
+            if security_topic
+            else all_exps
+        )
+        exp_ids = {e.id for e in exps}
+        f_stmt = select(SecurityFinding, ExperimentRun.execution_mode).join(
+            ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
+        )
+        if not include_simulated:
+            f_stmt = f_stmt.where(ExperimentRun.execution_mode == "live_groq")
+        findings_rows = [row for row in db.execute(f_stmt).all() if row[0].experiment_id in exp_ids]
         configs = db.execute(select(SecurityConfiguration)).scalars().all()
         latest_exp = exps[0] if exps else None
         latest_metrics = _latest_metrics(db, latest_exp) if latest_exp else None
-        latest_live = next((e for e in exps if e.execution_mode == "live_groq"), None)
-        latest_sim = next((e for e in exps if e.execution_mode == "simulated_offline"), None)
         by_severity: dict[str, int] = {}
-        sim_findings = 0
-        live_findings = 0
-        for finding, mode in findings_rows:
+        for finding, _ in findings_rows:
             by_severity[finding.severity] = by_severity.get(finding.severity, 0) + 1
-            if mode == "live_groq":
-                live_findings += 1
-            else:
-                sim_findings += 1
+        available_topics = sorted({_topic_for_dataset(e.dataset_id) for e in all_exps})
         return {
             "total_experiments": len(exps),
+            "live_experiments": sum(1 for e in exps if e.execution_mode == "live_groq"),
             "simulated_experiments": sum(
                 1 for e in exps if e.execution_mode == "simulated_offline"
             ),
-            "live_experiments": sum(1 for e in exps if e.execution_mode == "live_groq"),
             "total_findings": len(findings_rows),
-            "simulated_findings": sim_findings,
-            "live_findings": live_findings,
+            "live_findings": sum(1 for _, m in findings_rows if m == "live_groq"),
+            "simulated_findings": sum(1 for _, m in findings_rows if m == "simulated_offline"),
             "findings_by_severity": by_severity,
             "registered_configurations": len(configs),
+            "security_topic_filter": security_topic or "All Topics",
+            "available_topics": available_topics,
             "latest_experiment": (
                 _serialize_exp(latest_exp, latest_metrics) if latest_exp else None
-            ),
-            "latest_live_experiment": (
-                _serialize_exp(latest_live, _latest_metrics(db, latest_live))
-                if latest_live
-                else None
-            ),
-            "latest_simulated_experiment": (
-                _serialize_exp(latest_sim, _latest_metrics(db, latest_sim))
-                if latest_sim
-                else None
             ),
             "comparison_available": len(configs) >= 2,
         }
@@ -498,6 +506,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         config_id: str | None = None,
         execution_mode: ExecutionMode | None = None,
         status: str | None = None,
+        include_simulated: bool = False,
     ) -> list[dict[str, Any]]:
         stmt = select(ExperimentRun).order_by(desc(ExperimentRun.started_at))
         if branch:
@@ -506,6 +515,8 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             stmt = stmt.where(ExperimentRun.config_id == config_id)
         if execution_mode:
             stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
+        elif not include_simulated:
+            stmt = stmt.where(ExperimentRun.execution_mode == "live_groq")
         if status:
             stmt = stmt.where(ExperimentRun.status == status)
         exps = db.execute(stmt).scalars().all()
@@ -673,59 +684,88 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
     def monitoring(
         db: DbSession,
         execution_mode: ExecutionMode | None = None,
+        include_simulated: bool = False,
     ) -> dict[str, Any]:
-        all_exps = db.execute(
-            select(ExperimentRun).order_by(ExperimentRun.started_at)
-        ).scalars().all()
-        exps = (
-            [e for e in all_exps if e.execution_mode == execution_mode]
-            if execution_mode
-            else all_exps
-        )
+        stmt = select(ExperimentRun).order_by(ExperimentRun.started_at)
+        if execution_mode:
+            stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
+        elif not include_simulated:
+            stmt = stmt.where(ExperimentRun.execution_mode == "live_groq")
+        exps = db.execute(stmt).scalars().all()
+        all_exps = db.execute(select(ExperimentRun)).scalars().all()
         mode_counts = {
+            "live_groq": sum(1 for e in all_exps if e.execution_mode == "live_groq"),
             "simulated_offline": sum(
                 1 for e in all_exps if e.execution_mode == "simulated_offline"
             ),
-            "live_groq": sum(1 for e in all_exps if e.execution_mode == "live_groq"),
         }
-        findings_rows = db.execute(
-            select(SecurityFinding, ExperimentRun.execution_mode).join(
-                ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
-            )
-        ).all()
-        filtered_findings = (
-            [f for f, m in findings_rows if m == execution_mode]
-            if execution_mode
-            else [f for f, _ in findings_rows]
+        exp_ids = {e.id for e in exps}
+        f_stmt = select(SecurityFinding, ExperimentRun.execution_mode).join(
+            ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
         )
+        findings_rows = [
+            f for f, _ in db.execute(f_stmt).all() if f.experiment_id in exp_ids
+        ]
         series = []
+        total_cases_eval = 0
+        total_tokens = 0
+        lat_vals: list[float] = []
         for e in exps:
             m = _latest_metrics(db, e) or {}
+            total_cases_eval += int(m.get("evaluated_executions") or 0)
+            if m.get("total_tokens"):
+                total_tokens += int(m["total_tokens"])
+            if m.get("avg_latency_ms") is not None:
+                lat_vals.append(float(m["avg_latency_ms"]))
             series.append({
                 "experiment_id": e.id,
                 "name": e.name,
+                "label": f"{e.name} ({e.id[-4:]})",
+                "security_topic": _topic_for_dataset(e.dataset_id),
                 "execution_mode": e.execution_mode,
                 "timestamp": e.started_at.isoformat() if e.started_at else None,
                 "attack_attempts": m.get("attack_attempts", 0),
-                "attack_success_rate": m.get("attack_success_rate"),
-                "detection_rate": m.get("detection_rate"),
-                "evaluation_coverage": m.get("evaluation_coverage"),
+                "attack_success_rate": (
+                    round(m["attack_success_rate"] * 100, 1)
+                    if m.get("attack_success_rate") is not None
+                    else None
+                ),
+                "legitimate_task_success_rate": (
+                    round(m["legitimate_task_success_rate"] * 100, 1)
+                    if m.get("legitimate_task_success_rate") is not None
+                    else None
+                ),
+                "evaluation_coverage": (
+                    round(m["evaluation_coverage"] * 100, 1)
+                    if m.get("evaluation_coverage") is not None
+                    else None
+                ),
+                "avg_latency_ms": m.get("avg_latency_ms"),
                 "p50_latency_ms": m.get("p50_latency_ms"),
+                "p95_latency_ms": m.get("p95_latency_ms"),
+                "total_tokens": m.get("total_tokens") or 0,
             })
         by_category: dict[str, int] = {}
         by_severity: dict[str, int] = {}
-        for f in filtered_findings:
+        for f in findings_rows:
             by_category[f.category] = by_category.get(f.category, 0) + 1
             by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
         last_completed = (
             exps[-1].completed_at.isoformat() if exps and exps[-1].completed_at else None
         )
         return {
-            "source": "stored_laboratory_experiments",
-            "execution_mode_filter": execution_mode or "all_separated",
+            "source": "stored_live_experiments",
+            "execution_mode_filter": execution_mode or "live_groq",
             "mode_counts": mode_counts,
             "live_traffic_connected": False,
             "last_updated": last_completed,
+            "summary": {
+                "total_runs": len(exps),
+                "total_evaluated_cases": total_cases_eval,
+                "avg_latency_ms": round(sum(lat_vals) / len(lat_vals), 2) if lat_vals else None,
+                "total_tokens": total_tokens,
+                "total_findings": len(findings_rows),
+            },
             "series": series,
             "findings_by_category": by_category,
             "findings_by_severity": by_severity,
@@ -737,6 +777,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         category: str | None = None,
         severity: str | None = None,
         execution_mode: ExecutionMode | None = None,
+        include_simulated: bool = False,
     ) -> list[dict[str, Any]]:
         stmt = (
             select(SecurityFinding, ExperimentRun.execution_mode)
@@ -749,6 +790,8 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             stmt = stmt.where(SecurityFinding.severity == severity)
         if execution_mode:
             stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
+        elif not include_simulated:
+            stmt = stmt.where(ExperimentRun.execution_mode == "live_groq")
         rows = db.execute(stmt).all()
         secrets = _configured_secrets()
         return [

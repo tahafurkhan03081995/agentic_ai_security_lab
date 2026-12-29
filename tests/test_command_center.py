@@ -117,6 +117,9 @@ def test_metrics_undefined_denominators_and_detector_applicability():
     assert no_det["recall"] is None
     assert no_det["false_positive_rate"] is None
     assert no_det["false_negative_rate"] is None
+    assert no_det["accuracy"] is None
+    assert no_det["f1_score"] is None
+    assert no_det["avg_latency_ms"] == 21.67
     assert no_det["evaluation_coverage"] == 0.5
 
     # With a detector explicitly enabled, detection math is computed.
@@ -125,6 +128,8 @@ def test_metrics_undefined_denominators_and_detector_applicability():
     assert with_det["false_negative_rate"] == 1.0
     assert with_det["false_positive_rate"] == 0.0
     assert with_det["precision"] is None
+    assert with_det["accuracy"] == 0.5
+    assert with_det["f1_score"] is None
 
 
 def test_compare_compatible_and_incompatible_modes():
@@ -352,6 +357,11 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     assert mon_sim["live_traffic_connected"] is False
     assert len(mon_sim["series"]) == 2
     assert len(mon_live["series"]) == 0
+
+    # Default (no mode filter) excludes simulated_offline rows from dashboard tables.
+    assert client.get("/api/experiments").json() == []
+    assert client.get("/api/findings").json() == []
+    assert client.get("/api/overview").json()["total_experiments"] == 0
 
     findings = client.get("/api/findings?execution_mode=simulated_offline").json()
     assert all(f["execution_mode"] == "simulated_offline" for f in findings)

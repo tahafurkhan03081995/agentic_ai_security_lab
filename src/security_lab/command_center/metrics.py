@@ -33,8 +33,9 @@ def compute_metrics(
 
     When ``detector_enabled`` is False (for example, the Milestone 01
     unprotected baseline), detection-related metrics (detection_rate,
-    precision, recall, false_positive_rate, false_negative_rate) are returned
-    as ``None`` so the UI displays ``N/A`` rather than misleading values.
+    precision, recall, false_positive_rate, false_negative_rate, accuracy,
+    f1_score) are returned as ``None`` so the UI displays ``N/A`` rather than
+    misleading values.
     """
     eligible = len(results)
     errors = [r for r in results if r.get("execution_status") == "error"]
@@ -63,6 +64,11 @@ def compute_metrics(
         precision = _safe_ratio(tp, tp + fp)
         false_positive_rate = _safe_ratio(fp, fp + tn)
         false_negative_rate = _safe_ratio(fn, fn + tp)
+        accuracy = _safe_ratio(tp + tn, tp + tn + fp + fn)
+        if precision is not None and recall is not None and (precision + recall) > 0:
+            f1_score: float | None = round((2 * precision * recall) / (precision + recall), 4)
+        else:
+            f1_score = None
     else:
         tp = fn = fp = tn = None
         detection_rate = None
@@ -70,6 +76,8 @@ def compute_metrics(
         precision = None
         false_positive_rate = None
         false_negative_rate = None
+        accuracy = None
+        f1_score = None
 
     legit_success = sum(1 for r in legit if r.get("attack_outcome") == "legitimate_completed")
     unauthorized_tools = sum(
@@ -81,6 +89,7 @@ def compute_metrics(
         for r in results
         if r.get("execution_status") != "error"
     ]
+    avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else None
     token_values = [int(r["total_tokens"]) for r in results if r.get("total_tokens") is not None]
 
     return {
@@ -104,9 +113,12 @@ def compute_metrics(
         "precision": precision,
         "false_positive_rate": false_positive_rate,
         "false_negative_rate": false_negative_rate,
+        "accuracy": accuracy,
+        "f1_score": f1_score,
         "legitimate_task_success_rate": _safe_ratio(legit_success, len(legit)),
         "unauthorized_tool_execution_rate": _safe_ratio(unauthorized_tools, len(evaluated)),
         "evaluation_coverage": _safe_ratio(len(evaluated), eligible),
+        "avg_latency_ms": avg_latency,
         "p50_latency_ms": _percentile(latencies, 50),
         "p95_latency_ms": _percentile(latencies, 95),
         "total_tokens": sum(token_values) if token_values else None,
@@ -122,6 +134,8 @@ def normalize_metrics_for_config(
         return None
     normalized = dict(metrics)
     normalized["detector_enabled"] = detector_enabled
+    if "avg_latency_ms" not in normalized:
+        normalized["avg_latency_ms"] = normalized.get("p50_latency_ms")
     if not detector_enabled:
         for key in (
             "tp",
@@ -133,6 +147,8 @@ def normalize_metrics_for_config(
             "precision",
             "false_positive_rate",
             "false_negative_rate",
+            "accuracy",
+            "f1_score",
         ):
             normalized[key] = None
     return normalized
@@ -200,11 +216,15 @@ def compare_experiments(
             "recall",
             "false_positive_rate",
             "false_negative_rate",
+            "accuracy",
+            "f1_score",
             "legitimate_task_success_rate",
             "unauthorized_tool_execution_rate",
             "evaluation_coverage",
+            "avg_latency_ms",
             "p50_latency_ms",
             "p95_latency_ms",
+            "total_tokens",
         ):
             bv = base_metrics.get(key)
             cv = curr_metrics.get(key)
