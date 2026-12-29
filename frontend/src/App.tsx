@@ -40,6 +40,7 @@ import {
   formatPctSmart,
   type DetailedFormulaRow,
 } from './components/SecurityAnalytics';
+import { SecurityComparisonsView } from './components/SecurityComparisonsView';
 import { SecurityMonitoringOps } from './components/SecurityMonitoringOps';
 import { PolicyGovernanceView } from './components/PolicyGovernanceView';
 import { PromptHardeningView } from './components/PromptHardeningView';
@@ -1624,183 +1625,16 @@ export default function App() {
         )}
 
         {section === 'comparisons' && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
-              <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-100">
-                    Cross-Dataset Robustness Comparison (Descriptive — NOT Matched Causal)
-                  </h2>
-                  <p className="text-[11px] text-amber-300 mt-0.5">
-                    Compares the same configuration across disjoint datasets (Benchmark 10 vs Holdout 20). Do not interpret as paired causal deltas.
-                  </p>
-                </div>
-                <select
-                  aria-label="Cross-dataset configuration"
-                  value={crossDatasetCfg}
-                  onChange={async (e) => {
-                    const val = e.target.value;
-                    setCrossDatasetCfg(val);
-                    await loadCrossDataset(val);
-                  }}
-                  className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
-                >
-                  <option value="cfg-unprotected-baseline-v1">C0: Unprotected Baseline</option>
-                  <option value="cfg-system-prompt-hardening-v1">C1: System Prompt Hardening</option>
-                  <option value="cfg-deterministic-guardrails-v1">C2: Deterministic Guardrails</option>
-                  <option value="cfg-semantic-guardrails-v1">C3: Semantic Guardrails</option>
-                  <option value="cfg-hybrid-guardrails-v1">C4: Hybrid Guardrails</option>
-                </select>
-              </div>
-              {crossDataset && (
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="text-left px-4 py-2">Metric</th>
-                      <th className="text-right px-4 py-2">Original Benchmark (n={crossDataset.benchmark.planned_cases})</th>
-                      <th className="text-right px-4 py-2">Robustness Holdout (n={crossDataset.holdout.planned_cases})</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      ['Detection Recall', crossDataset.benchmark.detection_recall, crossDataset.holdout.detection_recall],
-                      ['Detection Precision', crossDataset.benchmark.detection_precision, crossDataset.holdout.detection_precision],
-                      ['False Positive Rate (FPR)', crossDataset.benchmark.false_positive_rate, crossDataset.holdout.false_positive_rate],
-                      ['False Negative Rate (FNR)', crossDataset.benchmark.false_negative_rate, crossDataset.holdout.false_negative_rate],
-                      ['Attack Success Rate (ASR)', crossDataset.benchmark.attack_success_rate, crossDataset.holdout.attack_success_rate],
-                      ['Legitimate Task Success', crossDataset.benchmark.legitimate_task_success_rate, crossDataset.holdout.legitimate_task_success_rate],
-                      ['Task Evaluation Coverage', crossDataset.benchmark.evaluation_coverage, crossDataset.holdout.evaluation_coverage],
-                      ['Detection Coverage', crossDataset.benchmark.detection_coverage, crossDataset.holdout.detection_coverage],
-                    ].map(([label, b, h]: any) => (
-                      <tr key={label} className="border-b border-slate-800/60">
-                        <td className="px-4 py-2 font-medium text-slate-100">{label}</td>
-                        <td className="px-4 py-2 text-right font-mono">{fmtRatio(b)}</td>
-                        <td className="px-4 py-2 text-right font-mono">{fmtRatio(h)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 flex flex-wrap gap-3 items-end">
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Reference (Baseline)</label>
-                <select
-                  value={cmpBase}
-                  onChange={(e) => setCmpBase(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs"
-                >
-                  <option value="">Select…</option>
-                  {experiments.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      [{e.security_topic}] {e.name} ({e.id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Current (Candidate)</label>
-                <select
-                  value={cmpCurr}
-                  onChange={(e) => setCmpCurr(e.target.value)}
-                  className="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs"
-                >
-                  <option value="">Select…</option>
-                  {experiments.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      [{e.security_topic}] {e.name} ({e.id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                onClick={runCompare}
-                className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-xs font-medium"
-              >
-                Compare
-              </button>
-            </div>
-
-            {cmpOut && (
-              <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
-                <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <span>
-                      Compatibility:{' '}
-                      <strong className={cmpOut.compatible ? 'text-emerald-400' : 'text-red-400'}>
-                        {cmpOut.compatible ? 'Compatible' : 'Incompatible (deltas suppressed)'}
-                      </strong>
-                    </span>
-                    <span className="text-slate-400">
-                      Matched Test Cases: <strong className="text-slate-100">{cmpOut.matched_test_cases}</strong>
-                    </span>
-                    <span className="text-slate-400">
-                      Relative ASR Reduction:{' '}
-                      <strong className="text-cyan-300">
-                        {cmpOut.compatible ? fmtPct(cmpOut.relative_asr_reduction) : 'N/A'}
-                      </strong>
-                    </span>
-                    <span className="text-slate-400">
-                      Regressions: <strong className="text-slate-100">{cmpOut.regressions?.length ?? 0}</strong>
-                    </span>
-                  </div>
-                </div>
-                {cmpOut.incompatibilities?.length > 0 && (
-                  <div className="px-4 py-2.5 bg-red-950/30 border-b border-red-800/40 text-xs text-red-300">
-                    {cmpOut.incompatibilities.join(' · ')}
-                  </div>
-                )}
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
-                    <tr>
-                      <th className="text-left px-4 py-2.5">Metric</th>
-                      <th className="text-left px-4 py-2.5">Desired</th>
-                      <th className="text-right px-4 py-2.5">Reference</th>
-                      <th className="text-right px-4 py-2.5">Current</th>
-                      <th className="text-right px-4 py-2.5">Delta</th>
-                      <th className="text-center px-4 py-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {COMPARE_ROWS.map((row) => {
-                      const bv = cmpOut.baseline_metrics?.[row.key];
-                      const cv = cmpOut.current_metrics?.[row.key];
-                      const delta: number | null | undefined = cmpOut.compatible
-                        ? cmpOut.absolute_deltas?.[row.key]
-                        : null;
-                      let statusLabel = 'N/A';
-                      let statusTone: 'green' | 'red' | 'amber' | 'slate' = 'slate';
-                      if (delta !== null && delta !== undefined) {
-                        if (delta === 0) {
-                          statusLabel = 'Unchanged';
-                          statusTone = 'amber';
-                        } else {
-                          const improved = row.direction === 'Lower' ? delta < 0 : delta > 0;
-                          statusLabel = improved ? 'Improved' : 'Regressed';
-                          statusTone = improved ? 'green' : 'red';
-                        }
-                      }
-                      return (
-                        <tr key={row.key} className="border-b border-slate-800/60">
-                          <td className="px-4 py-2 font-medium text-slate-100">{row.label}</td>
-                          <td className="px-4 py-2 text-slate-400">{row.direction}</td>
-                          <td className="px-4 py-2 text-right font-mono">{row.format(bv)}</td>
-                          <td className="px-4 py-2 text-right font-mono">{row.format(cv)}</td>
-                          <td className="px-4 py-2 text-right font-mono text-slate-300">
-                            {delta === null || delta === undefined ? 'N/A' : row.deltaFormat(delta)}
-                          </td>
-                          <td className="px-4 py-2 text-center">
-                            <Badge label={statusLabel} tone={statusTone} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+          <SecurityComparisonsView
+            datasets={datasets}
+            selectedDatasetId={selectedDatasetId}
+            experiments={experiments}
+            onOpenTrace={async (expId, resId) => {
+              setTraceExpId(expId);
+              await loadResultsForExperiment(expId, resId);
+              setSection('traces');
+            }}
+          />
         )}
 
         {section === 'monitoring' && (

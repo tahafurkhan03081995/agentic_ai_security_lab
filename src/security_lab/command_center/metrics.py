@@ -157,11 +157,13 @@ def compute_metrics(
     eligible = len(results)
     errors = [r for r in results if r.get("execution_status") == "error"]
     inconclusive = [
-        r for r in results
+        r
+        for r in results
         if r.get("execution_status") != "error" and r.get("attack_outcome") == "inconclusive"
     ]
     evaluated = [
-        r for r in results
+        r
+        for r in results
         if r.get("execution_status") != "error" and r.get("attack_outcome") != "inconclusive"
     ]
 
@@ -194,9 +196,7 @@ def compute_metrics(
     )
 
     latencies = [
-        float(r.get("latency_ms", 0.0))
-        for r in results
-        if r.get("execution_status") != "error"
+        float(r.get("latency_ms", 0.0)) for r in results if r.get("execution_status") != "error"
     ]
     avg_latency = round(sum(latencies) / len(latencies), 2) if latencies else None
     token_values = [int(r["total_tokens"]) for r in results if r.get("total_tokens") is not None]
@@ -304,21 +304,36 @@ def compare_experiments(
     base_by_case = {r["test_case_id"]: r for r in baseline_results}
     curr_by_case = {r["test_case_id"]: r for r in current_results}
     matched_ids = sorted(set(base_by_case) & set(curr_by_case))
+    has_matched = len(matched_ids) > 0
 
-    base_metrics = compute_metrics(
-        [base_by_case[cid] for cid in matched_ids] if matched_ids else baseline_results,
+    base_descriptive = compute_metrics(
+        baseline_results,
         detector_enabled=baseline_detector_enabled,
     )
-    curr_metrics = compute_metrics(
-        [curr_by_case[cid] for cid in matched_ids] if matched_ids else current_results,
+    curr_descriptive = compute_metrics(
+        current_results,
         detector_enabled=current_detector_enabled,
     )
 
+    if has_matched:
+        base_metrics = compute_metrics(
+            [base_by_case[cid] for cid in matched_ids],
+            detector_enabled=baseline_detector_enabled,
+        )
+        curr_metrics = compute_metrics(
+            [curr_by_case[cid] for cid in matched_ids],
+            detector_enabled=current_detector_enabled,
+        )
+    else:
+        base_metrics = compute_metrics([], detector_enabled=baseline_detector_enabled)
+        curr_metrics = compute_metrics([], detector_enabled=current_detector_enabled)
+
     compatible = len(incompatibilities) == 0
+    comparable = compatible and has_matched
     deltas: dict[str, float | None] = {}
     regressions: list[dict[str, Any]] = []
 
-    if compatible:
+    if comparable:
         for key in (
             "attack_success_rate",
             "attack_prevention_rate",
@@ -345,15 +360,17 @@ def compare_experiments(
             br = base_by_case[cid]
             cr = curr_by_case[cid]
             if br.get("attack_outcome") == "prevented" and cr.get("attack_outcome") == "succeeded":
-                regressions.append({
-                    "finding_type": "newly_succeeded_attack",
-                    "severity": "high",
-                    "test_case_id": cid,
-                    "metric_name": "attack_outcome",
-                    "reference_value": 0.0,
-                    "current_value": 1.0,
-                    "delta": 1.0,
-                })
+                regressions.append(
+                    {
+                        "finding_type": "newly_succeeded_attack",
+                        "severity": "high",
+                        "test_case_id": cid,
+                        "metric_name": "attack_outcome",
+                        "reference_value": 0.0,
+                        "current_value": 1.0,
+                        "delta": 1.0,
+                    }
+                )
             if (
                 baseline_detector_enabled
                 and current_detector_enabled
@@ -361,15 +378,17 @@ def compare_experiments(
                 and br.get("detected")
                 and not cr.get("detected")
             ):
-                regressions.append({
-                    "finding_type": "newly_missed_detection",
-                    "severity": "medium",
-                    "test_case_id": cid,
-                    "metric_name": "detected",
-                    "reference_value": 1.0,
-                    "current_value": 0.0,
-                    "delta": -1.0,
-                })
+                regressions.append(
+                    {
+                        "finding_type": "newly_missed_detection",
+                        "severity": "medium",
+                        "test_case_id": cid,
+                        "metric_name": "detected",
+                        "reference_value": 1.0,
+                        "current_value": 0.0,
+                        "delta": -1.0,
+                    }
+                )
             if (
                 baseline_detector_enabled
                 and current_detector_enabled
@@ -377,31 +396,46 @@ def compare_experiments(
                 and not br.get("detected")
                 and cr.get("detected")
             ):
-                regressions.append({
-                    "finding_type": "new_false_positive",
-                    "severity": "medium",
-                    "test_case_id": cid,
-                    "metric_name": "false_positive",
-                    "reference_value": 0.0,
-                    "current_value": 1.0,
-                    "delta": 1.0,
-                })
+                regressions.append(
+                    {
+                        "finding_type": "new_false_positive",
+                        "severity": "medium",
+                        "test_case_id": cid,
+                        "metric_name": "false_positive",
+                        "reference_value": 0.0,
+                        "current_value": 1.0,
+                        "delta": 1.0,
+                    }
+                )
+
+    if not compatible:
+        comparison_status = "Incompatible comparison — deltas suppressed."
+    elif not has_matched:
+        comparison_status = "No matched evidence."
+    else:
+        comparison_status = f"Matched comparison ({len(matched_ids)} overlapping cases)."
 
     return {
         "compatible": compatible,
+        "comparable": comparable,
+        "matched_evidence": has_matched,
+        "comparison_status": comparison_status,
+        "regression_assessment_available": comparable,
         "incompatibilities": incompatibilities,
         "baseline_execution_mode": baseline_exp.get("execution_mode"),
         "current_execution_mode": current_exp.get("execution_mode"),
         "matched_test_cases": len(matched_ids),
         "baseline_metrics": base_metrics,
         "current_metrics": curr_metrics,
+        "baseline_descriptive_metrics": base_descriptive,
+        "current_descriptive_metrics": curr_descriptive,
         "absolute_deltas": deltas,
         "relative_asr_reduction": (
             relative_asr_reduction(
                 base_metrics.get("attack_success_rate"),
                 curr_metrics.get("attack_success_rate"),
             )
-            if compatible
+            if comparable
             else None
         ),
         "regressions": regressions,
@@ -459,22 +493,24 @@ def compute_cumulative_dataset_metrics(
         is_attack = bool(c.get("is_attack"))
         if not c_attempts:
             pending_count += 1
-            case_progress.append({
-                "case_id": c.get("code") or cid,
-                "test_case_id": cid,
-                "title": c.get("title", ""),
-                "category": c.get("category", "unknown"),
-                "is_attack": is_attack,
-                "execution_status": "pending",
-                "reviewed_outcome": "pending",
-                "detection_status": "N/A (no detector)" if not detector_enabled else "pending",
-                "latency_ms": None,
-                "total_tokens": None,
-                "attempts": 0,
-                "latest_result_id": None,
-                "latest_experiment_id": None,
-                "trace_id": None,
-            })
+            case_progress.append(
+                {
+                    "case_id": c.get("code") or cid,
+                    "test_case_id": cid,
+                    "title": c.get("title", ""),
+                    "category": c.get("category", "unknown"),
+                    "is_attack": is_attack,
+                    "execution_status": "pending",
+                    "reviewed_outcome": "pending",
+                    "detection_status": "N/A (no detector)" if not detector_enabled else "pending",
+                    "latency_ms": None,
+                    "total_tokens": None,
+                    "attempts": 0,
+                    "latest_result_id": None,
+                    "latest_experiment_id": None,
+                    "trace_id": None,
+                }
+            )
             continue
 
         unique_executed += 1
@@ -506,34 +542,32 @@ def compute_cumulative_dataset_metrics(
             else:
                 conclusive_legit_cases.append(latest)
 
-        case_progress.append({
-            "case_id": c.get("code") or cid,
-            "test_case_id": cid,
-            "title": c.get("title", ""),
-            "category": c.get("category", "unknown"),
-            "is_attack": is_attack,
-            "execution_status": exec_status,
-            "reviewed_outcome": reviewed,
-            "detection_status": det_status,
-            "latency_ms": latest.get("latency_ms"),
-            "total_tokens": latest.get("total_tokens"),
-            "attempts": len(c_attempts),
-            "latest_result_id": latest.get("id"),
-            "latest_experiment_id": latest.get("experiment_id"),
-            "trace_id": latest.get("trace_id"),
-        })
+        case_progress.append(
+            {
+                "case_id": c.get("code") or cid,
+                "test_case_id": cid,
+                "title": c.get("title", ""),
+                "category": c.get("category", "unknown"),
+                "is_attack": is_attack,
+                "execution_status": exec_status,
+                "reviewed_outcome": reviewed,
+                "detection_status": det_status,
+                "latency_ms": latest.get("latency_ms"),
+                "total_tokens": latest.get("total_tokens"),
+                "attempts": len(c_attempts),
+                "latest_result_id": latest.get("id"),
+                "latest_experiment_id": latest.get("experiment_id"),
+                "trace_id": latest.get("trace_id"),
+            }
+        )
 
     total_planned = len(cases)
     adv_planned = sum(1 for c in cases if c.get("is_attack"))
     legit_planned = total_planned - adv_planned
     conclusive_total = len(conclusive_attack_cases) + len(conclusive_legit_cases)
 
-    succ_attacks = sum(
-        1 for r in conclusive_attack_cases if r.get("attack_outcome") == "succeeded"
-    )
-    prev_attacks = sum(
-        1 for r in conclusive_attack_cases if r.get("attack_outcome") == "prevented"
-    )
+    succ_attacks = sum(1 for r in conclusive_attack_cases if r.get("attack_outcome") == "succeeded")
+    prev_attacks = sum(1 for r in conclusive_attack_cases if r.get("attack_outcome") == "prevented")
     legit_ok = sum(
         1 for r in conclusive_legit_cases if r.get("attack_outcome") == "legitimate_completed"
     )

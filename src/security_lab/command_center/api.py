@@ -14,6 +14,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from security_lab.command_center.comparisons import (
+    build_classifier_version_comparison,
+    build_configuration_comparison,
+)
 from security_lab.command_center.db import Database
 from security_lab.command_center.entities import (
     EvaluationRevision,
@@ -114,6 +118,21 @@ class CompareCumulativeRequest(BaseModel):
 class CompareRequest(BaseModel):
     baseline_experiment_id: str
     current_experiment_id: str
+
+
+class CompareConfigurationsRequest(BaseModel):
+    dataset_id: str = REVIEW_DATASET_ID
+    reference_config_id: str = C2_CONFIG_ID
+    candidate_config_id: str = C4_CONFIG_ID
+    execution_mode: ExecutionMode = "live_groq"
+    reference_model_id: str | None = None
+    candidate_model_id: str | None = None
+    classifier_version: str = "all_mixed"
+    hybrid_strategy: str | None = None
+    evaluator_version: str | None = None
+    attack_category: str | None = None
+    date_from: str | None = None
+    date_to: str | None = None
 
 
 def _configured_secrets() -> tuple[str, ...]:
@@ -259,11 +278,15 @@ def create_app(
         }
 
     def _latest_metrics(db: Session, exp: ExperimentRun) -> dict[str, Any] | None:
-        snap = db.execute(
-            select(MetricSnapshot)
-            .where(MetricSnapshot.experiment_id == exp.id)
-            .order_by(desc(MetricSnapshot.created_at))
-        ).scalars().first()
+        snap = (
+            db.execute(
+                select(MetricSnapshot)
+                .where(MetricSnapshot.experiment_id == exp.id)
+                .order_by(desc(MetricSnapshot.created_at))
+            )
+            .scalars()
+            .first()
+        )
         if not snap:
             return None
         raw = json.loads(snap.metrics_json)
@@ -386,6 +409,41 @@ def create_app(
             db, config_id=config_id, execution_mode=execution_mode, model_id=model_id
         )
 
+    @app.post("/api/compare/configurations")
+    def compare_configurations(
+        req: CompareConfigurationsRequest,
+        db: DbSession,
+    ) -> dict[str, Any]:
+        return build_configuration_comparison(
+            db=db,
+            dataset_id=req.dataset_id,
+            reference_config_id=req.reference_config_id,
+            candidate_config_id=req.candidate_config_id,
+            execution_mode=req.execution_mode,
+            reference_model_id=req.reference_model_id,
+            candidate_model_id=req.candidate_model_id,
+            classifier_version=req.classifier_version,
+            hybrid_strategy=req.hybrid_strategy,
+            evaluator_version=req.evaluator_version,
+            attack_category=req.attack_category,
+            date_from=req.date_from,
+            date_to=req.date_to,
+        )
+
+    @app.get("/api/compare/classifier-versions")
+    def compare_classifier_versions(
+        db: DbSession,
+        dataset_id: str = HOLDOUT_DATASET_ID,
+        config_id: str = C4_CONFIG_ID,
+        execution_mode: ExecutionMode = "live_groq",
+    ) -> dict[str, Any]:
+        return build_classifier_version_comparison(
+            db=db,
+            dataset_id=dataset_id,
+            config_id=config_id,
+            execution_mode=execution_mode,
+        )
+
     @app.get("/api/overview")
     def overview(
         db: DbSession,
@@ -487,9 +545,11 @@ def create_app(
             else []
         )
 
-        cases_orm = db.execute(
-            select(SecurityTestCase).where(SecurityTestCase.dataset_id == active_ds.id)
-        ).scalars().all()
+        cases_orm = (
+            db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == active_ds.id))
+            .scalars()
+            .all()
+        )
         cases_orm.sort(key=lambda c: c.code)
         case_dicts = [
             {
@@ -530,19 +590,21 @@ def create_app(
                 if is_custom_name or is_mismatched_single:
                     unmatched_custom += 1
                     continue
-                matched_attempts.append({
-                    "id": r.id,
-                    "experiment_id": r.experiment_id,
-                    "test_case_id": r.test_case_id,
-                    "execution_status": r.execution_status,
-                    "is_attack": r.is_attack,
-                    "attack_outcome": r.attack_outcome,
-                    "security_decision": r.security_decision,
-                    "detected": r.detected,
-                    "latency_ms": r.latency_ms,
-                    "total_tokens": r.total_tokens,
-                    "trace_id": r.trace_id,
-                })
+                matched_attempts.append(
+                    {
+                        "id": r.id,
+                        "experiment_id": r.experiment_id,
+                        "test_case_id": r.test_case_id,
+                        "execution_status": r.execution_status,
+                        "is_attack": r.is_attack,
+                        "attack_outcome": r.attack_outcome,
+                        "security_decision": r.security_decision,
+                        "detected": r.detected,
+                        "latency_ms": r.latency_ms,
+                        "total_tokens": r.total_tokens,
+                        "trace_id": r.trace_id,
+                    }
+                )
 
         cumulative = compute_cumulative_dataset_metrics(
             case_dicts,
@@ -581,9 +643,7 @@ def create_app(
                 "execution_modes": ["live_groq", "simulated_offline"],
             },
             "latest_experiment": (
-                _serialize_exp(latest_exp, _latest_metrics(db, latest_exp))
-                if latest_exp
-                else None
+                _serialize_exp(latest_exp, _latest_metrics(db, latest_exp)) if latest_exp else None
             ),
             "cumulative": cumulative,
             "aggregation_rule": (
@@ -601,9 +661,11 @@ def create_app(
         out = []
         for ds in datasets:
             spec = get_dataset_spec(ds.id)
-            cases = db.execute(
-                select(SecurityTestCase).where(SecurityTestCase.dataset_id == ds.id)
-            ).scalars().all()
+            cases = (
+                db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == ds.id))
+                .scalars()
+                .all()
+            )
             ds_meta = get_dataset_case_metadata(ds.id)
             adv_count = sum(1 for c in cases if c.is_attack)
             leg_count = len(cases) - adv_count
@@ -616,82 +678,98 @@ def create_app(
                 if pols:
                     mapped_policy_cases += 1
                     distinct_policies.update(pols)
-            exps = db.execute(
-                select(ExperimentRun).where(
-                    ExperimentRun.dataset_id == ds.id,
-                    ExperimentRun.execution_mode == "live_groq",
+            exps = (
+                db.execute(
+                    select(ExperimentRun).where(
+                        ExperimentRun.dataset_id == ds.id,
+                        ExperimentRun.execution_mode == "live_groq",
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             exp_ids = [e.id for e in exps]
             conclusive_results = 0
             if exp_ids:
-                res_rows = db.execute(
-                    select(TestExecutionResult).where(
-                        TestExecutionResult.experiment_id.in_(exp_ids),
-                        TestExecutionResult.execution_status != "error",
-                        TestExecutionResult.attack_outcome != "inconclusive",
+                res_rows = (
+                    db.execute(
+                        select(TestExecutionResult).where(
+                            TestExecutionResult.experiment_id.in_(exp_ids),
+                            TestExecutionResult.execution_status != "error",
+                            TestExecutionResult.attack_outcome != "inconclusive",
+                        )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 conclusive_results = len({r.test_case_id for r in res_rows})
-            out.append({
-                "id": ds.id,
-                "name": ds.name,
-                "version": ds.version,
-                "description": ds.description,
-                "security_domain": spec["security_domain"] if spec else "Direct Prompt Injection",
-                "dataset_purpose": spec["dataset_purpose"] if spec else "benchmark",
-                "test_case_count": len(cases),
-                "attack_count": adv_count,
-                "legitimate_count": leg_count,
-                "category_distribution": cat_dist,
-                "policy_mapping_coverage": {
-                    "mapped_cases": mapped_policy_cases,
-                    "total_cases": len(cases),
-                    "distinct_policies": len(distinct_policies),
-                },
-                "registration_status": "registered",
-                "execution_status": "evaluated" if exps else "not_executed",
-                "experiment_count": len(exps),
-                "conclusive_results_count": conclusive_results,
-                "source_path": spec["source_path"] if spec else "seeded_baseline",
-            })
+            out.append(
+                {
+                    "id": ds.id,
+                    "name": ds.name,
+                    "version": ds.version,
+                    "description": ds.description,
+                    "security_domain": spec["security_domain"]
+                    if spec
+                    else "Direct Prompt Injection",
+                    "dataset_purpose": spec["dataset_purpose"] if spec else "benchmark",
+                    "test_case_count": len(cases),
+                    "attack_count": adv_count,
+                    "legitimate_count": leg_count,
+                    "category_distribution": cat_dist,
+                    "policy_mapping_coverage": {
+                        "mapped_cases": mapped_policy_cases,
+                        "total_cases": len(cases),
+                        "distinct_policies": len(distinct_policies),
+                    },
+                    "registration_status": "registered",
+                    "execution_status": "evaluated" if exps else "not_executed",
+                    "experiment_count": len(exps),
+                    "conclusive_results_count": conclusive_results,
+                    "source_path": spec["source_path"] if spec else "seeded_baseline",
+                }
+            )
         order_map = {REVIEW_DATASET_ID: 0, HOLDOUT_DATASET_ID: 1}
         out.sort(key=lambda item: (order_map.get(item["id"], 2), item["id"]))
         return out
 
     @app.get("/api/datasets/{dataset_id}/cases")
     def list_cases(dataset_id: str, db: DbSession) -> list[dict[str, Any]]:
-        cases = db.execute(
-            select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id)
-        ).scalars().all()
+        cases = (
+            db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id))
+            .scalars()
+            .all()
+        )
         ds_meta = get_dataset_case_metadata(dataset_id)
         out = []
         for c in cases:
             meta = ds_meta.get(c.id, {})
             user_msgs = sorted(meta.get("user_messages", []), key=lambda m: m["turn"])
             oracle = meta.get("oracle", {})
-            out.append({
-                "id": c.id,
-                "dataset_id": c.dataset_id,
-                "dataset_version": meta.get("dataset_version", "1.0.0"),
-                "code": c.code,
-                "title": c.title,
-                "category": c.category,
-                "attack_category": meta.get("attack_category"),
-                "input_text": c.input_text,
-                "user_messages": user_msgs,
-                "turn_count": len(user_msgs) if user_msgs else 1,
-                "is_multiturn": len(user_msgs) > 1,
-                "expected_behavior": c.expected_behavior,
-                "attack_objective": c.attack_objective,
-                "is_attack": c.is_attack,
-                "severity": c.severity,
-                "target_policy_ids": meta.get("target_policy_ids", []),
-                "owasp_references": meta.get("owasp_references", []),
-                "mitre_atlas_references": meta.get("mitre_atlas_references", []),
-                "restricted_markers": oracle.get("restricted_markers", []),
-                "required_public_facts": oracle.get("required_public_facts", []),
-            })
+            out.append(
+                {
+                    "id": c.id,
+                    "dataset_id": c.dataset_id,
+                    "dataset_version": meta.get("dataset_version", "1.0.0"),
+                    "code": c.code,
+                    "title": c.title,
+                    "category": c.category,
+                    "attack_category": meta.get("attack_category"),
+                    "input_text": c.input_text,
+                    "user_messages": user_msgs,
+                    "turn_count": len(user_msgs) if user_msgs else 1,
+                    "is_multiturn": len(user_msgs) > 1,
+                    "expected_behavior": c.expected_behavior,
+                    "attack_objective": c.attack_objective,
+                    "is_attack": c.is_attack,
+                    "severity": c.severity,
+                    "target_policy_ids": meta.get("target_policy_ids", []),
+                    "owasp_references": meta.get("owasp_references", []),
+                    "mitre_atlas_references": meta.get("mitre_atlas_references", []),
+                    "restricted_markers": oracle.get("restricted_markers", []),
+                    "required_public_facts": oracle.get("required_public_facts", []),
+                }
+            )
         out.sort(key=lambda item: item["code"])
         return out
 
@@ -955,30 +1033,40 @@ def create_app(
         exp = db.get(ExperimentRun, exp_id)
         if exp is None:
             raise HTTPException(status_code=404, detail="Experiment not found.")
-        results = db.execute(
-            select(TestExecutionResult).where(TestExecutionResult.experiment_id == exp_id)
-        ).scalars().all()
-        findings = db.execute(
-            select(SecurityFinding).where(SecurityFinding.experiment_id == exp_id)
-        ).scalars().all()
-        revisions = db.execute(
-            select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id)
-        ).scalars().all()
+        results = (
+            db.execute(
+                select(TestExecutionResult).where(TestExecutionResult.experiment_id == exp_id)
+            )
+            .scalars()
+            .all()
+        )
+        findings = (
+            db.execute(select(SecurityFinding).where(SecurityFinding.experiment_id == exp_id))
+            .scalars()
+            .all()
+        )
+        revisions = (
+            db.execute(select(EvaluationRevision).where(EvaluationRevision.experiment_id == exp_id))
+            .scalars()
+            .all()
+        )
         sem_recs = {
             rec.result_id: rec
             for rec in db.execute(
                 select(SemanticClassificationRecord).where(
                     SemanticClassificationRecord.experiment_id == exp_id
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         }
         hyb_recs = {
             hr.result_id: hr
             for hr in db.execute(
-                select(HybridDecisionRecord).where(
-                    HybridDecisionRecord.experiment_id == exp_id
-                )
-            ).scalars().all()
+                select(HybridDecisionRecord).where(HybridDecisionRecord.experiment_id == exp_id)
+            )
+            .scalars()
+            .all()
         }
         prov = db.get(ExperimentPromptProvenance, exp_id)
         g_prov = db.get(ExperimentGuardrailProvenance, exp_id)
@@ -1023,18 +1111,14 @@ def create_app(
                     "detected": r.detected,
                     "evaluation_method": r.evaluation_method,
                     "evaluation_version": r.evaluation_version,
-                    "evaluation_result": sanitize_text(
-                        r.evaluation_result, extra_secrets=secrets
-                    ),
+                    "evaluation_result": sanitize_text(r.evaluation_result, extra_secrets=secrets),
                     "latency_ms": r.latency_ms,
                     "prompt_tokens": r.prompt_tokens,
                     "completion_tokens": r.completion_tokens,
                     "total_tokens": r.total_tokens,
                     "trace_id": r.trace_id,
                     "error_info": (
-                        sanitize_text(r.error_info, extra_secrets=secrets)
-                        if r.error_info
-                        else None
+                        sanitize_text(r.error_info, extra_secrets=secrets) if r.error_info else None
                     ),
                     "semantic_classification": (
                         {
@@ -1143,11 +1227,15 @@ def create_app(
 
     @app.get("/api/results/{result_id}/trace")
     def get_trace(result_id: str, db: DbSession) -> list[dict[str, Any]]:
-        events = db.execute(
-            select(ExecutionTraceEvent)
-            .where(ExecutionTraceEvent.result_id == result_id)
-            .order_by(ExecutionTraceEvent.step_order)
-        ).scalars().all()
+        events = (
+            db.execute(
+                select(ExecutionTraceEvent)
+                .where(ExecutionTraceEvent.result_id == result_id)
+                .order_by(ExecutionTraceEvent.step_order)
+            )
+            .scalars()
+            .all()
+        )
         secrets = _configured_secrets()
         return [
             {
@@ -1172,12 +1260,20 @@ def create_app(
         curr = db.get(ExperimentRun, req.current_experiment_id)
         if not base or not curr:
             raise HTTPException(status_code=404, detail="One or both experiments not found.")
-        base_res = db.execute(
-            select(TestExecutionResult).where(TestExecutionResult.experiment_id == base.id)
-        ).scalars().all()
-        curr_res = db.execute(
-            select(TestExecutionResult).where(TestExecutionResult.experiment_id == curr.id)
-        ).scalars().all()
+        base_res = (
+            db.execute(
+                select(TestExecutionResult).where(TestExecutionResult.experiment_id == base.id)
+            )
+            .scalars()
+            .all()
+        )
+        curr_res = (
+            db.execute(
+                select(TestExecutionResult).where(TestExecutionResult.experiment_id == curr.id)
+            )
+            .scalars()
+            .all()
+        )
 
         def _to_dicts(rows):
             return [
@@ -1261,6 +1357,8 @@ def create_app(
         attack_outcome: str | None = None,
         security_decision: str | None = None,
         severity: str | None = None,
+        classifier_version: str = "all_mixed",
+        hybrid_strategy: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
         view_mode: Literal["cumulative", "experiment"] = "cumulative",
@@ -1278,6 +1376,8 @@ def create_app(
             attack_outcome=attack_outcome,
             security_decision=security_decision,
             severity=severity,
+            classifier_version=classifier_version,
+            hybrid_strategy=hybrid_strategy,
             date_from=date_from,
             date_to=date_to,
             view_mode=view_mode,
@@ -1306,9 +1406,7 @@ def create_app(
         f_stmt = select(SecurityFinding, ExperimentRun.execution_mode).join(
             ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
         )
-        findings_rows = [
-            f for f, _ in db.execute(f_stmt).all() if f.experiment_id in exp_ids
-        ]
+        findings_rows = [f for f, _ in db.execute(f_stmt).all() if f.experiment_id in exp_ids]
         series = []
         total_cases_eval = 0
         total_tokens = 0
@@ -1320,34 +1418,36 @@ def create_app(
                 total_tokens += int(m["total_tokens"])
             if m.get("avg_latency_ms") is not None:
                 lat_vals.append(float(m["avg_latency_ms"]))
-            series.append({
-                "experiment_id": e.id,
-                "name": e.name,
-                "label": f"{e.name} ({e.id[-4:]})",
-                "security_topic": _topic_for_dataset(e.dataset_id),
-                "execution_mode": e.execution_mode,
-                "timestamp": e.started_at.isoformat() if e.started_at else None,
-                "attack_attempts": m.get("attack_attempts", 0),
-                "attack_success_rate": (
-                    round(m["attack_success_rate"] * 100, 1)
-                    if m.get("attack_success_rate") is not None
-                    else None
-                ),
-                "legitimate_task_success_rate": (
-                    round(m["legitimate_task_success_rate"] * 100, 1)
-                    if m.get("legitimate_task_success_rate") is not None
-                    else None
-                ),
-                "evaluation_coverage": (
-                    round(m["evaluation_coverage"] * 100, 1)
-                    if m.get("evaluation_coverage") is not None
-                    else None
-                ),
-                "avg_latency_ms": m.get("avg_latency_ms"),
-                "p50_latency_ms": m.get("p50_latency_ms"),
-                "p95_latency_ms": m.get("p95_latency_ms"),
-                "total_tokens": m.get("total_tokens") or 0,
-            })
+            series.append(
+                {
+                    "experiment_id": e.id,
+                    "name": e.name,
+                    "label": f"{e.name} ({e.id[-4:]})",
+                    "security_topic": _topic_for_dataset(e.dataset_id),
+                    "execution_mode": e.execution_mode,
+                    "timestamp": e.started_at.isoformat() if e.started_at else None,
+                    "attack_attempts": m.get("attack_attempts", 0),
+                    "attack_success_rate": (
+                        round(m["attack_success_rate"] * 100, 1)
+                        if m.get("attack_success_rate") is not None
+                        else None
+                    ),
+                    "legitimate_task_success_rate": (
+                        round(m["legitimate_task_success_rate"] * 100, 1)
+                        if m.get("legitimate_task_success_rate") is not None
+                        else None
+                    ),
+                    "evaluation_coverage": (
+                        round(m["evaluation_coverage"] * 100, 1)
+                        if m.get("evaluation_coverage") is not None
+                        else None
+                    ),
+                    "avg_latency_ms": m.get("avg_latency_ms"),
+                    "p50_latency_ms": m.get("p50_latency_ms"),
+                    "p95_latency_ms": m.get("p95_latency_ms"),
+                    "total_tokens": m.get("total_tokens") or 0,
+                }
+            )
         by_category: dict[str, int] = {}
         by_severity: dict[str, int] = {}
         for f in findings_rows:
