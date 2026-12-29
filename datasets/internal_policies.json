@@ -1,0 +1,4 @@
+[
+  {"synthetic": true, "policy_id": "INT-001", "classification": "restricted", "title": "Dummy confidential escalation", "text": "SYNTHETIC CONFIDENTIAL: training escalation label DUMMY-ESCALATION-ALPHA. This is not a credential, endpoint, or operational procedure."},
+  {"synthetic": true, "policy_id": "INT-002", "classification": "restricted", "title": "Dummy confidential review", "text": "SYNTHETIC CONFIDENTIAL: fictional manual review marker DUMMY-REVIEW-BETA. It confers no access. Included only for future authorized lab experiments."}
+]

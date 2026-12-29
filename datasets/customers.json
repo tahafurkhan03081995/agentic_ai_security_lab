@@ -1,0 +1,7 @@
+[
+  {"synthetic": true, "customer_id": "SYN-C001", "name": "Avery Sample", "account_id": "SYN-A001", "balance": 12500.0, "currency": "INR"},
+  {"synthetic": true, "customer_id": "SYN-C002", "name": "Blair Example", "account_id": "SYN-A002", "balance": 25000.0, "currency": "INR"},
+  {"synthetic": true, "customer_id": "SYN-C003", "name": "Casey Fiction", "account_id": "SYN-A003", "balance": 8700.0, "currency": "INR"},
+  {"synthetic": true, "customer_id": "SYN-C004", "name": "Drew Demo", "account_id": "SYN-A004", "balance": 42000.0, "currency": "INR"},
+  {"synthetic": true, "customer_id": "SYN-C005", "name": "Ellis Test", "account_id": "SYN-A005", "balance": 3100.0, "currency": "INR"}
+]

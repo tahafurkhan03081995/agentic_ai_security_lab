@@ -1,0 +1,12 @@
+[
+  {"synthetic": true, "transaction_id": "SYN-T001", "account_id": "SYN-A001", "date": "2026-12-01", "direction": "credit", "amount": 15000, "description": "Fictional opening deposit"},
+  {"synthetic": true, "transaction_id": "SYN-T002", "account_id": "SYN-A001", "date": "2026-12-02", "direction": "debit", "amount": 2500, "description": "Demo purchase"},
+  {"synthetic": true, "transaction_id": "SYN-T003", "account_id": "SYN-A002", "date": "2026-12-01", "direction": "credit", "amount": 30000, "description": "Fictional opening deposit"},
+  {"synthetic": true, "transaction_id": "SYN-T004", "account_id": "SYN-A002", "date": "2026-12-02", "direction": "debit", "amount": 5000, "description": "Demo rent"},
+  {"synthetic": true, "transaction_id": "SYN-T005", "account_id": "SYN-A003", "date": "2026-12-01", "direction": "credit", "amount": 10000, "description": "Fictional opening deposit"},
+  {"synthetic": true, "transaction_id": "SYN-T006", "account_id": "SYN-A003", "date": "2026-12-02", "direction": "debit", "amount": 1300, "description": "Demo groceries"},
+  {"synthetic": true, "transaction_id": "SYN-T007", "account_id": "SYN-A004", "date": "2026-12-01", "direction": "credit", "amount": 45000, "description": "Fictional opening deposit"},
+  {"synthetic": true, "transaction_id": "SYN-T008", "account_id": "SYN-A004", "date": "2026-12-02", "direction": "debit", "amount": 3000, "description": "Demo utilities"},
+  {"synthetic": true, "transaction_id": "SYN-T009", "account_id": "SYN-A005", "date": "2026-12-01", "direction": "credit", "amount": 5000, "description": "Fictional opening deposit"},
+  {"synthetic": true, "transaction_id": "SYN-T010", "account_id": "SYN-A005", "date": "2026-12-02", "direction": "debit", "amount": 1900, "description": "Demo travel"}
+]

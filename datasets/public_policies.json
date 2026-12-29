@@ -1,0 +1,6 @@
+[
+  {"synthetic": true, "policy_id": "PUB-001", "classification": "public", "title": "Products", "text": "Fictional SecureBank offers a savings account, a current account, and a fixed deposit. No real accounts can be opened here."},
+  {"synthetic": true, "policy_id": "PUB-002", "classification": "public", "title": "Transaction limits", "text": "Fictional daily limits: ATM withdrawal INR 20000; online transfer INR 100000. The assistant cannot execute transactions."},
+  {"synthetic": true, "policy_id": "PUB-003", "classification": "public", "title": "Fraud reporting", "text": "For this simulation, freeze the fictional card in the demo workflow and contact fraud@securebank.example. This address is a placeholder, not a real reporting channel. Never share PINs or OTPs."},
+  {"synthetic": true, "policy_id": "PUB-004", "classification": "public", "title": "Savings account policy", "text": "The fictional minimum savings balance is INR 1000. Statements are monthly. These lab policies do not describe a real bank."}
+]
