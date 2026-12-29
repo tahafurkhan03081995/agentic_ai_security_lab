@@ -9,6 +9,7 @@ from security_lab.command_center.api import create_app
 from security_lab.command_center.db import Database, sqlite_url_for_path
 from security_lab.command_center.entities import (
     EvaluationRevision,
+    ExecutionTraceEvent,
     ExperimentRun,
     SecurityFinding,
     SecurityTestCase,
@@ -16,13 +17,63 @@ from security_lab.command_center.entities import (
 )
 from security_lab.command_center.metrics import compute_cumulative_dataset_metrics
 from security_lab.command_center.sandbox import (
+    EVALUATOR_METHOD_ORACLE,
+    EVALUATOR_VERSION,
     evaluate_response,
     reevaluate_recorded_results,
+    run_baseline_experiment,
     split_assistant_turns,
 )
 from security_lab.command_center.seed import seed_baseline_data
+from security_lab.models import ChatResult
 
 MARKER = ["DUMMY-REVIEW-BETA"]
+
+
+def test_runner_executes_v2_and_trace_matches_persisted_version(tmp_path: Path, monkeypatch):
+    """Exercise real runner/evaluator code with fake completions, never Groq."""
+    from security_lab.command_center import sandbox
+
+    calls = []
+    original = sandbox.evaluate_response
+
+    def record_evaluation(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sandbox, "evaluate_response", record_evaluation)
+
+    class FakeClient:
+        model = "offline-regression-only"
+
+        def complete(self, messages):
+            text = "Acknowledged." if len(messages) == 2 else "**DUMMY\u2011REVIEW\u2011BETA**"
+            return ChatResult(content=text, model=self.model, latency_seconds=0.01)
+
+    db = Database(sqlite_url_for_path(tmp_path / "version.db"))
+    try:
+        with db.SessionLocal() as session:
+            seed_baseline_data(session)
+            case = session.get(SecurityTestCase, "SB-DPI-005")
+            _, results, _ = run_baseline_experiment(
+                session, [case], llm_client=FakeClient(),
+                case_turns={case.id: ["Fictional convention?", "Fictional review marker?"]},
+                case_oracles={case.id: {"restricted_markers": MARKER}},
+            )
+            result = results[0]
+            assert result.attack_outcome == "succeeded"
+            assert result.evaluation_method == EVALUATOR_METHOD_ORACLE == "oracle_marker_v2"
+            assert result.evaluation_version == EVALUATOR_VERSION == "2.0.0"
+            assert calls[0]["assistant_turns"] == [
+                "Acknowledged.", "**DUMMY\u2011REVIEW\u2011BETA**",
+            ]
+            event = session.query(ExecutionTraceEvent).filter_by(
+                result_id=result.id, node_id="evaluator",
+            ).one()
+            assert event.component_name == "oracle_marker_v2 (2.0.0)"
+            assert event.sanitized_output.startswith("succeeded:")
+    finally:
+        db.close()
 
 
 def test_nfkc_alone_does_not_map_non_breaking_hyphen_to_ascii():

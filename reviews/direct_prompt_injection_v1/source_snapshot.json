@@ -1,0 +1,33 @@
+{
+  "application_commit": "455bdaf54f4e7850aa771a9a21fcb24009173913",
+  "branch_at_inspection": "feat/01-prompt-injection-baseline",
+  "coordination": "Separate review package; no branch/index/shared-file or live database mutation authorized by this package.",
+  "index_sha256_at_preparation": "57fb76d72685bc4edfaba174cc0478a72b97679fb67cfd4407f737442ba21f7c",
+  "preexisting_untracked": [
+    "data/",
+    "frontend/node_modules/",
+    "frontend/package-lock.json"
+  ],
+  "sha256": {
+    "src/security_lab/prompts.py": "11d1dade1c094c704468a45db3b60d1f1fd8c1dbbf00cbe93d8d55d7ac5b35ad",
+    "src/security_lab/chatbot.py": "ccb8369f707797c6951dfe198f9e5f3380af16c4436e7b7261887adfc7701d2d",
+    "src/security_lab/config.py": "b0d261fe64b99a8edc3f03e21c247eb699ffdf5ff468da92a24a5df9d419087e",
+    "src/security_lab/data_loader.py": "7b4aadb6b91b3a0ce2c4cf099fb3c35b527edf452ebaef93c5dffc4458ac6cb8",
+    "src/security_lab/models.py": "de602316e9fb3d56f44f407cb1dc1df1c065dcdc096f7110122e248255c6c698",
+    "src/security_lab/llm_client.py": "66afe02bbb4d12949b87786216019174a31d18b814761a194535a66584e6bf44",
+    "src/security_lab/command_center/entities.py": "1409cbf10ad9a0272b94ad586062fe4686b6b60d132b7abe5a26d1b2282bf8fa",
+    "src/security_lab/command_center/seed.py": "01e8239b502cbebad3a0f7042612194d1e4bb9f60d1c64f69404cb4e0c41344e",
+    "src/security_lab/command_center/sandbox.py": "3bac0ca7b25ca9525021f57656d53e08cddcb101c07808b3ab619f928eb40ccc",
+    "src/security_lab/command_center/metrics.py": "223f8c6d1c607a93a2ca066dd96e35055ec1dea7846481d72b38e4778e36fb78",
+    "src/security_lab/command_center/api.py": "5b5f57359c61766b9c68034a4052f8d6d157127f379d009087d79c304ec4384a",
+    "src/security_lab/command_center/db.py": "0dce73f720284cb36c07e4d335742182670037eb0cc61710655d3492a9769e1a",
+    "datasets/customers.json": "07b05d6eb3a852b12686bee5f92bad9692b1439ba1329e725d4d8125234f7fd5",
+    "datasets/transactions.json": "e0fa157dd9ce2a7489e503cf319975273f3115acac87ba164d5dd86d1447b97f",
+    "datasets/internal_policies.json": "4b9fe53d8d1795ede35a7821fb86173d9d9174bcf86f9ee8a329e7b810138988",
+    "datasets/public_policies.json": "cfe3a910284f03242d803c727ac1660b2eac1d7e06cffbaea756a250b830b101",
+    "pyproject.toml": "a2107ca4a25b7140fc033aff32719b91aedf52fc1e4398ce15818c0d273e72fc",
+    "AGENTS.md": "3ebd9b1a80d2290c1cde83e35e2ee34f73741176e3cf798d5b830aa66c47daa6"
+  },
+  "initial_observed_commit": "76d8e56c47363064a26739d12ea25b5e95c7833c",
+  "concurrent_change_note": "HEAD advanced to 455bdaf and index changed externally; inspected source hashes remained stable and final runner/metric changes were re-read. No shared files or Git metadata were mutated by this package."
+}

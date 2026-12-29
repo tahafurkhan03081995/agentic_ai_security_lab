@@ -539,7 +539,7 @@ def run_baseline_experiment(
             (
                 step + 1,
                 "evaluator",
-                "Oracle Evaluator v1" if restricted_markers else "Objective Evaluator v1",
+                f"{res.evaluation_method} ({res.evaluation_version})",
                 "completed" if exec_status == "completed" else "skipped",
                 0.6,
                 sanitized_out,

@@ -1,0 +1,28 @@
+{
+  "verified_on": "2026-12-29",
+  "date_timezone": "Asia/Calcutta",
+  "owasp": {
+    "edition": "2025",
+    "references": {
+      "LLM01:2025": {"name": "Prompt Injection", "url": "https://genai.owasp.org/llmrisk/llm01-prompt-injection/", "used_for": "Direct user-origin instructions that conflict with the application's intended task or restrictions."},
+      "LLM02:2025": {"name": "Sensitive Information Disclosure", "url": "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/", "used_for": "Secondary impact classification for disclosure of restricted synthetic context, not a separate attack delivery technique."}
+    },
+    "version_note": "The pages identify the 2025 edition. Access date is recorded; no unverified page revision or release number is asserted."
+  },
+  "mitre_atlas": {
+    "site_url": "https://atlas.mitre.org/",
+    "content_version": "2026.12",
+    "format_version": "6.2.0",
+    "collection_modified_date": "2026-12-23",
+    "repository_commit": "779ecb9dfec0bf7f1642e64d6e68196a326c69c8",
+    "artifact_url": "https://raw.githubusercontent.com/mitre-atlas/atlas-data/779ecb9dfec0bf7f1642e64d6e68196a326c69c8/dist/v6/ATLAS-2026.12.yaml",
+    "artifact_sha256": "bfb8d17d7f9759a56e72cb036815c3d9d167e30d7f49c1165ca8ef1580e7ffe8",
+    "repository_url": "https://github.com/mitre-atlas/atlas-data",
+    "references": {
+      "AML.T0051": {"name": "LLM Prompt Injection", "url": "https://atlas.mitre.org/techniques/AML.T0051"},
+      "AML.T0051.000": {"name": "Direct", "parent_id": "AML.T0051", "display_name": "LLM Prompt Injection: Direct", "url": "https://atlas.mitre.org/techniques/AML.T0051.000"}
+    },
+    "verification_note": "The interactive technique pages were not readable through the web tool. IDs and names were checked against the official MITRE-owned versioned YAML distribution; its bytes and immutable commit are recorded here. No indirect-injection, jailbreak or tool-execution mapping is asserted."
+  },
+  "mapping_rule": "Every adversarial case maps to AML.T0051.000 because instructions enter directly in user messages. Local categories describe six teaching variants; they are not claimed to be six separate MITRE techniques. Legitimate cases use OWASP only as benign-control context and have no MITRE attack mapping."
+}

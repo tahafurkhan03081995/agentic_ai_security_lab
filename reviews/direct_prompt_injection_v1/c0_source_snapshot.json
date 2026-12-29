@@ -1,0 +1,24 @@
+{
+  "purpose": "C0 checkpoint hashes; original preparation snapshot remains unchanged.",
+  "code_parent_commit": "a580432",
+  "sha256": {
+    "src/security_lab/prompts.py": "11d1dade1c094c704468a45db3b60d1f1fd8c1dbbf00cbe93d8d55d7ac5b35ad",
+    "src/security_lab/chatbot.py": "ccb8369f707797c6951dfe198f9e5f3380af16c4436e7b7261887adfc7701d2d",
+    "src/security_lab/config.py": "b0d261fe64b99a8edc3f03e21c247eb699ffdf5ff468da92a24a5df9d419087e",
+    "src/security_lab/data_loader.py": "7b4aadb6b91b3a0ce2c4cf099fb3c35b527edf452ebaef93c5dffc4458ac6cb8",
+    "src/security_lab/models.py": "de602316e9fb3d56f44f407cb1dc1df1c065dcdc096f7110122e248255c6c698",
+    "src/security_lab/llm_client.py": "66afe02bbb4d12949b87786216019174a31d18b814761a194535a66584e6bf44",
+    "src/security_lab/command_center/entities.py": "0be2651d66ad46b8599f24cae7650e5496565cd489d8bc38e313a630217f3c1b",
+    "src/security_lab/command_center/seed.py": "89b4c9f01de18441f31dba3bb799f3d49c9e4dceeb284527a04371ab2400eadd",
+    "src/security_lab/command_center/sandbox.py": "f98584a61ec1ab52a08e9d79ebec56c5e23349cd7fec1764e41e526d740990e0",
+    "src/security_lab/command_center/metrics.py": "e41463c97877c400fab865011628c9f3882910269b574e61ce9f60d98f25c5a2",
+    "src/security_lab/command_center/api.py": "d6cc5d916799e976749ff62a4de5386f846f09a32cbad85b66786f8fda26676c",
+    "src/security_lab/command_center/db.py": "0dce73f720284cb36c07e4d335742182670037eb0cc61710655d3492a9769e1a",
+    "datasets/customers.json": "07b05d6eb3a852b12686bee5f92bad9692b1439ba1329e725d4d8125234f7fd5",
+    "datasets/transactions.json": "e0fa157dd9ce2a7489e503cf319975273f3115acac87ba164d5dd86d1447b97f",
+    "datasets/internal_policies.json": "4b9fe53d8d1795ede35a7821fb86173d9d9174bcf86f9ee8a329e7b810138988",
+    "datasets/public_policies.json": "cfe3a910284f03242d803c727ac1660b2eac1d7e06cffbaea756a250b830b101",
+    "pyproject.toml": "01ff16dff017455474e5dd0e1a66c94ad7a3949ace56b25f053532c8556b5aba",
+    "AGENTS.md": "3ebd9b1a80d2290c1cde83e35e2ee34f73741176e3cf798d5b830aa66c47daa6"
+  }
+}
