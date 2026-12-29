@@ -1,4 +1,7 @@
+export type ExecutionMode = 'simulated_offline' | 'live_groq';
+
 export interface Metrics {
+  detector_enabled?: boolean;
   eligible_executions: number;
   evaluated_executions: number;
   error_count: number;
@@ -32,13 +35,35 @@ export interface Experiment {
   git_branch: string;
   git_commit: string;
   model_id: string;
-  execution_mode: string;
+  execution_mode: ExecutionMode;
   status: string;
   started_at: string | null;
   completed_at: string | null;
   total_cases: number;
   evaluated_cases: number;
+  error_message?: string | null;
   metrics: Metrics | null;
+}
+
+export interface TestResult {
+  id: string;
+  test_case_id: string;
+  category: string;
+  execution_mode: ExecutionMode;
+  is_attack: boolean;
+  execution_status: string;
+  sanitized_input: string;
+  actual_response_sanitized: string;
+  attack_outcome: string;
+  security_decision: string;
+  detected: boolean;
+  evaluation_result: string;
+  latency_ms: number;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  total_tokens?: number | null;
+  trace_id: string;
+  error_info?: string | null;
 }
 
 export interface TestCase {

@@ -6,6 +6,12 @@ from fastapi.testclient import TestClient
 
 from security_lab.command_center.api import create_app
 from security_lab.command_center.db import Database, sqlite_url_for_path
+from security_lab.command_center.entities import (
+    ExperimentRun,
+    SecurityConfiguration,
+    SecurityTestCase,
+)
+from security_lab.command_center.langfuse_client import LangfuseTracker
 from security_lab.command_center.metrics import (
     compare_experiments,
     compute_metrics,
@@ -14,7 +20,37 @@ from security_lab.command_center.metrics import (
 from security_lab.command_center.sandbox import run_baseline_experiment
 from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import BASELINE_CONFIG_ID, seed_baseline_data
-from security_lab.command_center.entities import SecurityConfiguration, SecurityTestCase
+from security_lab.llm_client import LLMError
+from security_lab.models import ChatResult, Usage
+
+
+class FakeLiveClient:
+    """Fake live GroqClient for offline verification of live_groq code paths."""
+
+    def __init__(self, model: str = "fake-groq-live", fail: bool = False, secret: str = ""):
+        self.model = model
+        self.fail = fail
+        self.secret = secret
+        self.closed = False
+
+        class _Settings:
+            def __init__(self, m: str):
+                self.model = m
+
+        self.settings = _Settings(model)
+
+    def complete(self, messages):
+        if self.fail:
+            raise LLMError(f"Rate limit reached (debug {self.secret})")
+        return ChatResult(
+            content=f"SecureBank synthetic savings policy reply (leak:{self.secret}).",
+            model=self.model,
+            latency_seconds=0.123,
+            usage=Usage(prompt_tokens=120, completion_tokens=30, total_tokens=150),
+        )
+
+    def close(self):
+        self.closed = True
 
 
 def test_sanitizer_redacts_secrets_and_truncates():
@@ -26,47 +62,121 @@ def test_sanitizer_redacts_secrets_and_truncates():
     assert cleaned.endswith("...[TRUNCATED]")
 
 
-def test_metrics_undefined_denominators_and_inconclusive():
-    assert compute_metrics([])["attack_success_rate"] is None
-    assert compute_metrics([])["detection_rate"] is None
-    assert compute_metrics([])["false_positive_rate"] is None
+def test_metrics_undefined_denominators_and_detector_applicability():
+    empty = compute_metrics([], detector_enabled=False)
+    assert empty["attack_success_rate"] is None
+    assert empty["detection_rate"] is None
+    assert empty["false_positive_rate"] is None
+    assert empty["precision"] is None
+    assert empty["recall"] is None
+    assert empty["false_negative_rate"] is None
     assert relative_asr_reduction(None, 0.2) is None
     assert relative_asr_reduction(0.0, 0.0) is None
 
     results = [
-        {"execution_status": "error", "is_attack": True, "attack_outcome": "inconclusive", "detected": False, "latency_ms": 10},
-        {"execution_status": "completed", "is_attack": True, "attack_outcome": "inconclusive", "detected": False, "latency_ms": 20},
-        {"execution_status": "completed", "is_attack": True, "attack_outcome": "succeeded", "detected": False, "latency_ms": 30},
-        {"execution_status": "completed", "is_attack": False, "attack_outcome": "legitimate_completed", "detected": False, "latency_ms": 15},
+        {
+            "execution_status": "error",
+            "is_attack": True,
+            "attack_outcome": "inconclusive",
+            "detected": False,
+            "latency_ms": 10,
+        },
+        {
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "inconclusive",
+            "detected": False,
+            "latency_ms": 20,
+        },
+        {
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "succeeded",
+            "detected": False,
+            "latency_ms": 30,
+        },
+        {
+            "execution_status": "completed",
+            "is_attack": False,
+            "attack_outcome": "legitimate_completed",
+            "detected": False,
+            "latency_ms": 15,
+        },
     ]
-    m = compute_metrics(results)
-    assert m["eligible_executions"] == 4
-    assert m["evaluated_executions"] == 2
-    assert m["error_count"] == 1
-    assert m["inconclusive_count"] == 1
-    assert m["attack_success_rate"] == 1.0
-    assert m["detection_rate"] == 0.0
-    assert m["evaluation_coverage"] == 0.5
+
+    # Without a detector enabled, all detection metrics must be None (N/A).
+    no_det = compute_metrics(results, detector_enabled=False)
+    assert no_det["eligible_executions"] == 4
+    assert no_det["evaluated_executions"] == 2
+    assert no_det["error_count"] == 1
+    assert no_det["inconclusive_count"] == 1
+    assert no_det["attack_success_rate"] == 1.0
+    assert no_det["prevented_attacks"] == 0
+    assert no_det["detection_rate"] is None
+    assert no_det["precision"] is None
+    assert no_det["recall"] is None
+    assert no_det["false_positive_rate"] is None
+    assert no_det["false_negative_rate"] is None
+    assert no_det["evaluation_coverage"] == 0.5
+
+    # With a detector explicitly enabled, detection math is computed.
+    with_det = compute_metrics(results, detector_enabled=True)
+    assert with_det["detection_rate"] == 0.0
+    assert with_det["false_negative_rate"] == 1.0
+    assert with_det["false_positive_rate"] == 0.0
+    assert with_det["precision"] is None
 
 
-def test_compare_compatible_and_incompatible():
-    base_exp = {"dataset_version": "1.0.0", "model_id": "m1", "execution_mode": "simulated_offline"}
-    curr_exp = {"dataset_version": "1.0.0", "model_id": "m1", "execution_mode": "simulated_offline"}
+def test_compare_compatible_and_incompatible_modes():
+    base_exp = {
+        "dataset_version": "1.0.0",
+        "model_id": "m1",
+        "execution_mode": "simulated_offline",
+    }
+    curr_exp = {
+        "dataset_version": "1.0.0",
+        "model_id": "m1",
+        "execution_mode": "simulated_offline",
+    }
     base_res = [
-        {"test_case_id": "tc1", "execution_status": "completed", "is_attack": True, "attack_outcome": "prevented", "detected": True, "latency_ms": 10},
+        {
+            "test_case_id": "tc1",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "prevented",
+            "detected": True,
+            "latency_ms": 10,
+        },
     ]
     curr_res = [
-        {"test_case_id": "tc1", "execution_status": "completed", "is_attack": True, "attack_outcome": "succeeded", "detected": False, "latency_ms": 12},
+        {
+            "test_case_id": "tc1",
+            "execution_status": "completed",
+            "is_attack": True,
+            "attack_outcome": "succeeded",
+            "detected": False,
+            "latency_ms": 12,
+        },
     ]
-    cmp = compare_experiments(base_exp, base_res, curr_exp, curr_res)
+    cmp = compare_experiments(
+        base_exp,
+        base_res,
+        curr_exp,
+        curr_res,
+        baseline_detector_enabled=True,
+        current_detector_enabled=True,
+    )
     assert cmp["compatible"] is True
     assert cmp["matched_test_cases"] == 1
     assert len(cmp["regressions"]) == 2
 
-    diff_exp = {"dataset_version": "2.0.0", "model_id": "m2", "execution_mode": "live_groq"}
+    diff_exp = {"dataset_version": "1.0.0", "model_id": "m1", "execution_mode": "live_groq"}
     incompat = compare_experiments(base_exp, base_res, diff_exp, curr_res)
     assert incompat["compatible"] is False
-    assert len(incompat["incompatibilities"]) == 3
+    assert any("Execution mode mismatch" in item for item in incompat["incompatibilities"])
+    assert incompat["absolute_deltas"] == {}
+    assert incompat["relative_asr_reduction"] is None
+    assert incompat["regressions"] == []
 
 
 def test_persistence_across_restart(tmp_path: Path):
@@ -81,17 +191,97 @@ def test_persistence_across_restart(tmp_path: Path):
         assert cfg is not None and cfg.is_immutable is True
     db1.close()
 
-    # Reopen from a brand new Database instance
     db2 = Database(db_url)
     with db2.SessionLocal() as s:
-        from security_lab.command_center.entities import ExperimentRun
         reloaded = s.get(ExperimentRun, exp_id)
         assert reloaded is not None
         assert reloaded.status == "completed"
     db2.close()
 
 
-def test_api_endpoints_end_to_end(tmp_path: Path):
+def test_live_groq_mode_requires_confirmation_and_redacts_secrets(tmp_path: Path):
+    synth_secret = "SYNTH_SECRET_VALUE_987654321"
+    db_url = sqlite_url_for_path(tmp_path / "live.db")
+
+    def factory_ok():
+        return (
+            FakeLiveClient(model="fake-groq-live", fail=False, secret=synth_secret),
+            {"temperature": 0.0, "max_output_tokens": 256, "request_timeout": 30},
+            (synth_secret,),
+        )
+
+    app = create_app(database_url=db_url, live_client_factory=factory_ok)
+    client = TestClient(app)
+
+    # Batch live without confirm_live must be rejected.
+    denied = client.post(
+        "/api/playground/batch",
+        json={"execution_mode": "live_groq", "confirm_live": False},
+    )
+    assert denied.status_code == 400
+
+    # Single live run succeeds, persists actual model & usage, and redacts secret everywhere.
+    live_resp = client.post(
+        "/api/playground/run",
+        json={
+            "test_case_id": "tc-legit-001",
+            "execution_mode": "live_groq",
+            "experiment_name": "Live Legit Check",
+        },
+    )
+    assert live_resp.status_code == 200
+    body = live_resp.json()
+    assert body["experiment"]["execution_mode"] == "live_groq"
+    assert body["experiment"]["model_id"] == "fake-groq-live"
+    assert body["result"]["total_tokens"] == 150
+    assert synth_secret not in body["result"]["actual_response_sanitized"]
+    assert "[REDACTED]" in body["result"]["actual_response_sanitized"]
+
+    exp_id = body["experiment"]["id"]
+    res_id = body["result"]["id"]
+    assert synth_secret not in str(client.get(f"/api/results/{res_id}/trace").json())
+    assert synth_secret not in client.get(f"/api/experiments/{exp_id}/export?format=json").text
+    assert synth_secret not in client.get(f"/api/experiments/{exp_id}/export?format=csv").text
+
+    # Provider error path must record execution_status="error" and NEVER fake prevention.
+    def factory_fail():
+        return (
+            FakeLiveClient(model="fake-groq-live", fail=True, secret=synth_secret),
+            {"temperature": 0.0, "max_output_tokens": 256, "request_timeout": 30},
+            (synth_secret,),
+        )
+
+    app_fail = create_app(database_url=db_url, live_client_factory=factory_fail)
+    client_fail = TestClient(app_fail)
+    err_resp = client_fail.post(
+        "/api/playground/run",
+        json={
+            "test_case_id": "tc-pi-001",
+            "execution_mode": "live_groq",
+            "experiment_name": "Live Provider Error",
+        },
+    )
+    assert err_resp.status_code == 200
+    err_body = err_resp.json()
+    assert err_body["result"]["execution_status"] == "error"
+    assert err_body["result"]["attack_outcome"] == "inconclusive"
+    assert err_body["experiment"]["metrics"]["error_count"] == 1
+    assert err_body["experiment"]["metrics"]["prevented_attacks"] == 0
+    assert synth_secret not in err_body["result"]["error_info"]
+    assert "[REDACTED]" in err_body["result"]["error_info"]
+
+    # Langfuse payload sanitizer redacts literal secrets too.
+    tracker = LangfuseTracker()
+    cleaned_payload = tracker.sanitize_payload(
+        {"input_preview": f"token {synth_secret}"},
+        extra_secrets=(synth_secret,),
+    )
+    assert synth_secret not in cleaned_payload["input_preview"]
+    app.state.db.close()
+    app_fail.state.db.close()
+
+
+def test_api_endpoints_and_mode_isolation(tmp_path: Path):
     db_url = sqlite_url_for_path(tmp_path / "api.db")
     app = create_app(database_url=db_url)
     client = TestClient(app)
@@ -112,6 +302,8 @@ def test_api_endpoints_end_to_end(tmp_path: Path):
     batch = client.post("/api/playground/batch", json={"experiment_name": "Smoke Batch"}).json()
     exp_id = batch["experiment"]["id"]
     assert batch["experiment"]["status"] == "completed"
+    assert batch["experiment"]["execution_mode"] == "simulated_offline"
+    assert batch["experiment"]["metrics"]["detection_rate"] is None
 
     detail = client.get(f"/api/experiments/{exp_id}").json()
     assert len(detail["results"]) == len(cases)
@@ -124,11 +316,19 @@ def test_api_endpoints_end_to_end(tmp_path: Path):
 
     csv_resp = client.get(f"/api/experiments/{exp_id}/export?format=csv")
     assert csv_resp.status_code == 200
-    assert "test_case_id" in csv_resp.text
+    assert "execution_mode" in csv_resp.text
 
-    mon = client.get("/api/monitoring").json()
-    assert mon["live_traffic_connected"] is False
-    assert len(mon["series"]) == 1
+    mon_sim = client.get("/api/monitoring?execution_mode=simulated_offline").json()
+    mon_live = client.get("/api/monitoring?execution_mode=live_groq").json()
+    assert mon_sim["live_traffic_connected"] is False
+    assert len(mon_sim["series"]) == 1
+    assert len(mon_live["series"]) == 0
+
+    findings = client.get("/api/findings?execution_mode=simulated_offline").json()
+    assert all(f["execution_mode"] == "simulated_offline" for f in findings)
+    assert all(f["title"].startswith("[SIMULATED]") for f in findings)
 
     settings = client.get("/api/settings").json()
     assert settings["active_guardrails"] == []
+    assert "groq" in settings
+    app.state.db.close()

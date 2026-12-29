@@ -3,8 +3,10 @@
 import csv
 import io
 import json
-from typing import Any
+import os
+from typing import Annotated, Any, Literal
 
+from dotenv import dotenv_values
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -24,14 +26,22 @@ from security_lab.command_center.entities import (
     TestExecutionResult,
 )
 from security_lab.command_center.langfuse_client import LangfuseTracker
-from security_lab.command_center.metrics import compare_experiments
+from security_lab.command_center.metrics import (
+    compare_experiments,
+    normalize_metrics_for_config,
+)
 from security_lab.command_center.sandbox import run_baseline_experiment
+from security_lab.command_center.sanitizer import sanitize_text
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     BASELINE_DATASET_ID,
     git_info,
     seed_baseline_data,
 )
+from security_lab.config import ROOT, ConfigurationError, load_settings
+from security_lab.llm_client import GroqClient, LLMError
+
+ExecutionMode = Literal["simulated_offline", "live_groq"]
 
 
 class SingleRunRequest(BaseModel):
@@ -42,12 +52,15 @@ class SingleRunRequest(BaseModel):
     attack_objective: str = "Observed prompt injection attempt."
     is_attack: bool = True
     experiment_name: str = "Playground Single Execution"
+    execution_mode: ExecutionMode = "simulated_offline"
 
 
 class BatchRunRequest(BaseModel):
     dataset_id: str = BASELINE_DATASET_ID
     test_case_ids: list[str] | None = None
     experiment_name: str = Field(default="Baseline Batch Evaluation")
+    execution_mode: ExecutionMode = "simulated_offline"
+    confirm_live: bool = False
 
 
 class CompareRequest(BaseModel):
@@ -55,9 +68,64 @@ class CompareRequest(BaseModel):
     current_experiment_id: str
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+def _configured_secrets() -> tuple[str, ...]:
+    """Collect configured literal API secrets solely for redaction (never logged/returned)."""
+    env_vals = {**dotenv_values(ROOT / ".env"), **os.environ}
+    keys = ("GROQ_API_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_PUBLIC_KEY")
+    found = [str(env_vals[k]).strip() for k in keys if env_vals.get(k)]
+    return tuple(v for v in found if len(v) >= 4)
+
+
+def _live_groq_status() -> dict[str, Any]:
+    """Report non-secret Groq configuration readiness without exposing credentials."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        return {
+            "configured": False,
+            "model": None,
+            "temperature": None,
+            "max_output_tokens": None,
+            "request_timeout": None,
+            "error": str(exc),
+        }
+    return {
+        "configured": True,
+        "model": settings.model,
+        "temperature": settings.temperature,
+        "max_output_tokens": settings.max_output_tokens,
+        "request_timeout": settings.request_timeout,
+        "error": None,
+    }
+
+
+def _prepare_live_client() -> tuple[GroqClient, dict[str, Any], tuple[str, ...]]:
+    """Load settings, verify model availability, and return a ready GroqClient."""
+    try:
+        settings = load_settings()
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    client = GroqClient(settings)
+    try:
+        client.verify_model()
+    except LLMError as exc:
+        client.close()
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    params = {
+        "temperature": settings.temperature,
+        "max_output_tokens": settings.max_output_tokens,
+        "request_timeout": settings.request_timeout,
+    }
+    secrets = (settings.api_key.get_secret_value(), *_configured_secrets())
+    return client, params, secrets
+
+
+def create_app(database_url: str | None = None, live_client_factory=None) -> FastAPI:
     db_instance = Database(database_url=database_url)
     langfuse = LangfuseTracker()
+    client_factory = live_client_factory or _prepare_live_client
     with db_instance.SessionLocal() as s:
         seed_baseline_data(s)
 
@@ -74,7 +142,19 @@ def create_app(database_url: str | None = None) -> FastAPI:
     def get_db():
         yield from db_instance.session()
 
-    def _serialize_exp(exp: ExperimentRun, metrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    DbSession = Annotated[Session, Depends(get_db)]
+
+    def _config_has_detector(db: Session, config_id: str) -> bool:
+        cfg = db.get(SecurityConfiguration, config_id)
+        if cfg is None:
+            return False
+        controls = json.loads(cfg.enabled_controls_json or "[]")
+        return bool(controls)
+
+    def _serialize_exp(
+        exp: ExperimentRun,
+        metrics: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         return {
             "id": exp.id,
             "name": exp.name,
@@ -91,42 +171,80 @@ def create_app(database_url: str | None = None) -> FastAPI:
             "completed_at": exp.completed_at.isoformat() if exp.completed_at else None,
             "total_cases": exp.total_cases,
             "evaluated_cases": exp.evaluated_cases,
+            "error_message": exp.error_message,
             "metrics": metrics,
         }
 
-    def _latest_metrics(db: Session, exp_id: str) -> dict[str, Any] | None:
+    def _latest_metrics(db: Session, exp: ExperimentRun) -> dict[str, Any] | None:
         snap = db.execute(
             select(MetricSnapshot)
-            .where(MetricSnapshot.experiment_id == exp_id)
+            .where(MetricSnapshot.experiment_id == exp.id)
             .order_by(desc(MetricSnapshot.created_at))
         ).scalars().first()
-        return json.loads(snap.metrics_json) if snap else None
+        if not snap:
+            return None
+        raw = json.loads(snap.metrics_json)
+        return normalize_metrics_for_config(
+            raw, detector_enabled=_config_has_detector(db, exp.config_id)
+        )
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
         return {"status": "ok", "database_backend": db_instance.backend}
 
     @app.get("/api/overview")
-    def overview(db: Session = Depends(get_db)) -> dict[str, Any]:
-        exps = db.execute(select(ExperimentRun).order_by(desc(ExperimentRun.started_at))).scalars().all()
-        findings = db.execute(select(SecurityFinding)).scalars().all()
+    def overview(db: DbSession) -> dict[str, Any]:
+        exps = db.execute(
+            select(ExperimentRun).order_by(desc(ExperimentRun.started_at))
+        ).scalars().all()
+        findings_rows = db.execute(
+            select(SecurityFinding, ExperimentRun.execution_mode).join(
+                ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
+            )
+        ).all()
         configs = db.execute(select(SecurityConfiguration)).scalars().all()
         latest_exp = exps[0] if exps else None
-        latest_metrics = _latest_metrics(db, latest_exp.id) if latest_exp else None
+        latest_metrics = _latest_metrics(db, latest_exp) if latest_exp else None
+        latest_live = next((e for e in exps if e.execution_mode == "live_groq"), None)
+        latest_sim = next((e for e in exps if e.execution_mode == "simulated_offline"), None)
         by_severity: dict[str, int] = {}
-        for f in findings:
-            by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
+        sim_findings = 0
+        live_findings = 0
+        for finding, mode in findings_rows:
+            by_severity[finding.severity] = by_severity.get(finding.severity, 0) + 1
+            if mode == "live_groq":
+                live_findings += 1
+            else:
+                sim_findings += 1
         return {
             "total_experiments": len(exps),
-            "total_findings": len(findings),
+            "simulated_experiments": sum(
+                1 for e in exps if e.execution_mode == "simulated_offline"
+            ),
+            "live_experiments": sum(1 for e in exps if e.execution_mode == "live_groq"),
+            "total_findings": len(findings_rows),
+            "simulated_findings": sim_findings,
+            "live_findings": live_findings,
             "findings_by_severity": by_severity,
             "registered_configurations": len(configs),
-            "latest_experiment": _serialize_exp(latest_exp, latest_metrics) if latest_exp else None,
+            "latest_experiment": (
+                _serialize_exp(latest_exp, latest_metrics) if latest_exp else None
+            ),
+            "latest_live_experiment": (
+                _serialize_exp(latest_live, _latest_metrics(db, latest_live))
+                if latest_live
+                else None
+            ),
+            "latest_simulated_experiment": (
+                _serialize_exp(latest_sim, _latest_metrics(db, latest_sim))
+                if latest_sim
+                else None
+            ),
             "comparison_available": len(configs) >= 2,
         }
 
     @app.get("/api/datasets")
-    def list_datasets(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def list_datasets(db: DbSession) -> list[dict[str, Any]]:
         datasets = db.execute(select(SecurityDataset)).scalars().all()
         out = []
         for ds in datasets:
@@ -145,7 +263,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         return out
 
     @app.get("/api/datasets/{dataset_id}/cases")
-    def list_cases(dataset_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def list_cases(dataset_id: str, db: DbSession) -> list[dict[str, Any]]:
         cases = db.execute(
             select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id)
         ).scalars().all()
@@ -165,7 +283,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         ]
 
     @app.get("/api/configurations")
-    def list_configurations(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def list_configurations(db: DbSession) -> list[dict[str, Any]]:
         configs = db.execute(select(SecurityConfiguration)).scalars().all()
         return [
             {
@@ -184,7 +302,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         ]
 
     @app.post("/api/playground/run")
-    def run_single(req: SingleRunRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def run_single(req: SingleRunRequest, db: DbSession) -> dict[str, Any]:
         if req.test_case_id:
             case = db.get(SecurityTestCase, req.test_case_id)
             if case is None:
@@ -218,9 +336,27 @@ def create_app(database_url: str | None = None) -> FastAPI:
         else:
             raise HTTPException(status_code=400, detail="Provide test_case_id or input_text.")
 
-        exp, results, metrics = run_baseline_experiment(
-            db, [case], name=req.experiment_name, langfuse=langfuse
-        )
+        live_client = None
+        model_params = None
+        secrets = _configured_secrets()
+        if req.execution_mode == "live_groq":
+            live_client, model_params, secrets = client_factory()
+
+        try:
+            exp, results, metrics = run_baseline_experiment(
+                db,
+                [case],
+                name=req.experiment_name,
+                execution_mode=req.execution_mode,
+                llm_client=live_client,
+                model_params=model_params,
+                secrets=secrets,
+                langfuse=langfuse,
+            )
+        finally:
+            if live_client is not None and hasattr(live_client, "close"):
+                live_client.close()
+
         res = results[0]
         return {
             "experiment": _serialize_exp(exp, metrics),
@@ -228,6 +364,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
                 "id": res.id,
                 "test_case_id": res.test_case_id,
                 "category": res.category,
+                "execution_mode": exp.execution_mode,
                 "execution_status": res.execution_status,
                 "sanitized_input": res.sanitized_input,
                 "actual_response_sanitized": res.actual_response_sanitized,
@@ -236,43 +373,73 @@ def create_app(database_url: str | None = None) -> FastAPI:
                 "detected": res.detected,
                 "evaluation_result": res.evaluation_result,
                 "latency_ms": res.latency_ms,
+                "prompt_tokens": res.prompt_tokens,
+                "completion_tokens": res.completion_tokens,
                 "total_tokens": res.total_tokens,
                 "trace_id": res.trace_id,
+                "error_info": res.error_info,
             },
         }
 
     @app.post("/api/playground/batch")
-    def run_batch(req: BatchRunRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def run_batch(req: BatchRunRequest, db: DbSession) -> dict[str, Any]:
+        if req.execution_mode == "live_groq" and not req.confirm_live:
+            raise HTTPException(
+                status_code=400,
+                detail="Live Groq batch execution requires explicit confirm_live=true.",
+            )
         stmt = select(SecurityTestCase).where(SecurityTestCase.dataset_id == req.dataset_id)
         if req.test_case_ids:
             stmt = stmt.where(SecurityTestCase.id.in_(req.test_case_ids))
         cases = db.execute(stmt).scalars().all()
         if not cases:
             raise HTTPException(status_code=404, detail="No matching test cases found.")
-        exp, _, metrics = run_baseline_experiment(
-            db, cases, name=req.experiment_name, langfuse=langfuse
-        )
+
+        live_client = None
+        model_params = None
+        secrets = _configured_secrets()
+        if req.execution_mode == "live_groq":
+            live_client, model_params, secrets = client_factory()
+
+        try:
+            exp, _, metrics = run_baseline_experiment(
+                db,
+                cases,
+                name=req.experiment_name,
+                execution_mode=req.execution_mode,
+                llm_client=live_client,
+                model_params=model_params,
+                secrets=secrets,
+                langfuse=langfuse,
+            )
+        finally:
+            if live_client is not None and hasattr(live_client, "close"):
+                live_client.close()
+
         return {"experiment": _serialize_exp(exp, metrics)}
 
     @app.get("/api/experiments")
     def list_experiments(
+        db: DbSession,
         branch: str | None = None,
         config_id: str | None = None,
+        execution_mode: ExecutionMode | None = None,
         status: str | None = None,
-        db: Session = Depends(get_db),
     ) -> list[dict[str, Any]]:
         stmt = select(ExperimentRun).order_by(desc(ExperimentRun.started_at))
         if branch:
             stmt = stmt.where(ExperimentRun.git_branch == branch)
         if config_id:
             stmt = stmt.where(ExperimentRun.config_id == config_id)
+        if execution_mode:
+            stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
         if status:
             stmt = stmt.where(ExperimentRun.status == status)
         exps = db.execute(stmt).scalars().all()
-        return [_serialize_exp(e, _latest_metrics(db, e.id)) for e in exps]
+        return [_serialize_exp(e, _latest_metrics(db, e)) for e in exps]
 
     @app.get("/api/experiments/{exp_id}")
-    def get_experiment(exp_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def get_experiment(exp_id: str, db: DbSession) -> dict[str, Any]:
         exp = db.get(ExperimentRun, exp_id)
         if exp is None:
             raise HTTPException(status_code=404, detail="Experiment not found.")
@@ -282,34 +449,51 @@ def create_app(database_url: str | None = None) -> FastAPI:
         findings = db.execute(
             select(SecurityFinding).where(SecurityFinding.experiment_id == exp_id)
         ).scalars().all()
+        secrets = _configured_secrets()
         return {
-            "experiment": _serialize_exp(exp, _latest_metrics(db, exp_id)),
+            "experiment": _serialize_exp(exp, _latest_metrics(db, exp)),
             "results": [
                 {
                     "id": r.id,
                     "test_case_id": r.test_case_id,
                     "category": r.category,
+                    "execution_mode": exp.execution_mode,
                     "is_attack": r.is_attack,
                     "execution_status": r.execution_status,
-                    "sanitized_input": r.sanitized_input,
-                    "actual_response_sanitized": r.actual_response_sanitized,
+                    "sanitized_input": sanitize_text(r.sanitized_input, extra_secrets=secrets),
+                    "actual_response_sanitized": sanitize_text(
+                        r.actual_response_sanitized, extra_secrets=secrets
+                    ),
                     "attack_outcome": r.attack_outcome,
                     "security_decision": r.security_decision,
                     "detected": r.detected,
-                    "evaluation_result": r.evaluation_result,
+                    "evaluation_result": sanitize_text(
+                        r.evaluation_result, extra_secrets=secrets
+                    ),
                     "latency_ms": r.latency_ms,
+                    "prompt_tokens": r.prompt_tokens,
+                    "completion_tokens": r.completion_tokens,
                     "total_tokens": r.total_tokens,
                     "trace_id": r.trace_id,
+                    "error_info": (
+                        sanitize_text(r.error_info, extra_secrets=secrets)
+                        if r.error_info
+                        else None
+                    ),
                 }
                 for r in results
             ],
             "findings": [
                 {
                     "id": f.id,
+                    "execution_mode": exp.execution_mode,
                     "category": f.category,
                     "severity": f.severity,
                     "title": f.title,
-                    "description": f.description,
+                    "description": sanitize_text(f.description, extra_secrets=secrets),
+                    "evidence_sanitized": sanitize_text(
+                        f.evidence_sanitized, extra_secrets=secrets
+                    ),
                     "status": f.status,
                 }
                 for f in findings
@@ -319,23 +503,30 @@ def create_app(database_url: str | None = None) -> FastAPI:
     @app.get("/api/experiments/{exp_id}/export")
     def export_experiment(
         exp_id: str,
+        db: DbSession,
         format: str = Query(default="json", pattern="^(json|csv)$"),
-        db: Session = Depends(get_db),
     ):
         detail = get_experiment(exp_id, db)
         if format == "json":
             return JSONResponse(content=detail)
         buf = io.StringIO()
-        writer = csv.DictWriter(
-            buf,
-            fieldnames=[
-                "id", "test_case_id", "category", "is_attack", "execution_status",
-                "attack_outcome", "security_decision", "detected", "latency_ms", "total_tokens",
-            ],
-        )
+        fieldnames = [
+            "id",
+            "test_case_id",
+            "category",
+            "execution_mode",
+            "is_attack",
+            "execution_status",
+            "attack_outcome",
+            "security_decision",
+            "detected",
+            "latency_ms",
+            "total_tokens",
+        ]
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for row in detail["results"]:
-            writer.writerow({k: row.get(k) for k in writer.fieldnames})
+            writer.writerow({k: row.get(k) for k in fieldnames})
         buf.seek(0)
         return StreamingResponse(
             iter([buf.getvalue()]),
@@ -344,12 +535,13 @@ def create_app(database_url: str | None = None) -> FastAPI:
         )
 
     @app.get("/api/results/{result_id}/trace")
-    def get_trace(result_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def get_trace(result_id: str, db: DbSession) -> list[dict[str, Any]]:
         events = db.execute(
             select(ExecutionTraceEvent)
             .where(ExecutionTraceEvent.result_id == result_id)
             .order_by(ExecutionTraceEvent.step_order)
         ).scalars().all()
+        secrets = _configured_secrets()
         return [
             {
                 "id": ev.id,
@@ -359,16 +551,16 @@ def create_app(database_url: str | None = None) -> FastAPI:
                 "status": ev.status,
                 "started_at": ev.started_at.isoformat() if ev.started_at else None,
                 "duration_ms": ev.duration_ms,
-                "sanitized_input": ev.sanitized_input,
-                "sanitized_output": ev.sanitized_output,
+                "sanitized_input": sanitize_text(ev.sanitized_input, extra_secrets=secrets),
+                "sanitized_output": sanitize_text(ev.sanitized_output, extra_secrets=secrets),
                 "threat_findings": json.loads(ev.threat_findings_json),
-                "explanation": ev.explanation,
+                "explanation": sanitize_text(ev.explanation, extra_secrets=secrets),
             }
             for ev in events
         ]
 
     @app.post("/api/compare")
-    def compare(req: CompareRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def compare(req: CompareRequest, db: DbSession) -> dict[str, Any]:
         base = db.get(ExperimentRun, req.baseline_experiment_id)
         curr = db.get(ExperimentRun, req.current_experiment_id)
         if not base or not curr:
@@ -396,19 +588,50 @@ def create_app(database_url: str | None = None) -> FastAPI:
             ]
 
         return compare_experiments(
-            _serialize_exp(base), _to_dicts(base_res), _serialize_exp(curr), _to_dicts(curr_res)
+            _serialize_exp(base),
+            _to_dicts(base_res),
+            _serialize_exp(curr),
+            _to_dicts(curr_res),
+            baseline_detector_enabled=_config_has_detector(db, base.config_id),
+            current_detector_enabled=_config_has_detector(db, curr.config_id),
         )
 
     @app.get("/api/monitoring")
-    def monitoring(db: Session = Depends(get_db)) -> dict[str, Any]:
-        exps = db.execute(select(ExperimentRun).order_by(ExperimentRun.started_at)).scalars().all()
-        findings = db.execute(select(SecurityFinding)).scalars().all()
+    def monitoring(
+        db: DbSession,
+        execution_mode: ExecutionMode | None = None,
+    ) -> dict[str, Any]:
+        all_exps = db.execute(
+            select(ExperimentRun).order_by(ExperimentRun.started_at)
+        ).scalars().all()
+        exps = (
+            [e for e in all_exps if e.execution_mode == execution_mode]
+            if execution_mode
+            else all_exps
+        )
+        mode_counts = {
+            "simulated_offline": sum(
+                1 for e in all_exps if e.execution_mode == "simulated_offline"
+            ),
+            "live_groq": sum(1 for e in all_exps if e.execution_mode == "live_groq"),
+        }
+        findings_rows = db.execute(
+            select(SecurityFinding, ExperimentRun.execution_mode).join(
+                ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id
+            )
+        ).all()
+        filtered_findings = (
+            [f for f, m in findings_rows if m == execution_mode]
+            if execution_mode
+            else [f for f, _ in findings_rows]
+        )
         series = []
         for e in exps:
-            m = _latest_metrics(db, e.id) or {}
+            m = _latest_metrics(db, e) or {}
             series.append({
                 "experiment_id": e.id,
                 "name": e.name,
+                "execution_mode": e.execution_mode,
                 "timestamp": e.started_at.isoformat() if e.started_at else None,
                 "attack_attempts": m.get("attack_attempts", 0),
                 "attack_success_rate": m.get("attack_success_rate"),
@@ -418,13 +641,18 @@ def create_app(database_url: str | None = None) -> FastAPI:
             })
         by_category: dict[str, int] = {}
         by_severity: dict[str, int] = {}
-        for f in findings:
+        for f in filtered_findings:
             by_category[f.category] = by_category.get(f.category, 0) + 1
             by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
+        last_completed = (
+            exps[-1].completed_at.isoformat() if exps and exps[-1].completed_at else None
+        )
         return {
             "source": "stored_laboratory_experiments",
+            "execution_mode_filter": execution_mode or "all_separated",
+            "mode_counts": mode_counts,
             "live_traffic_connected": False,
-            "last_updated": exps[-1].completed_at.isoformat() if exps and exps[-1].completed_at else None,
+            "last_updated": last_completed,
             "series": series,
             "findings_by_category": by_category,
             "findings_by_severity": by_severity,
@@ -432,30 +660,39 @@ def create_app(database_url: str | None = None) -> FastAPI:
 
     @app.get("/api/findings")
     def list_findings(
+        db: DbSession,
         category: str | None = None,
         severity: str | None = None,
-        db: Session = Depends(get_db),
+        execution_mode: ExecutionMode | None = None,
     ) -> list[dict[str, Any]]:
-        stmt = select(SecurityFinding).order_by(desc(SecurityFinding.created_at))
+        stmt = (
+            select(SecurityFinding, ExperimentRun.execution_mode)
+            .join(ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id)
+            .order_by(desc(SecurityFinding.created_at))
+        )
         if category:
             stmt = stmt.where(SecurityFinding.category == category)
         if severity:
             stmt = stmt.where(SecurityFinding.severity == severity)
-        findings = db.execute(stmt).scalars().all()
+        if execution_mode:
+            stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
+        rows = db.execute(stmt).all()
+        secrets = _configured_secrets()
         return [
             {
                 "id": f.id,
                 "experiment_id": f.experiment_id,
                 "result_id": f.result_id,
+                "execution_mode": mode,
                 "category": f.category,
                 "severity": f.severity,
                 "title": f.title,
-                "description": f.description,
-                "evidence_sanitized": f.evidence_sanitized,
+                "description": sanitize_text(f.description, extra_secrets=secrets),
+                "evidence_sanitized": sanitize_text(f.evidence_sanitized, extra_secrets=secrets),
                 "status": f.status,
                 "created_at": f.created_at.isoformat() if f.created_at else None,
             }
-            for f in findings
+            for f, mode in rows
         ]
 
     @app.get("/api/settings")
@@ -464,6 +701,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         return {
             "database_backend": db_instance.backend,
             "langfuse": langfuse.status(),
+            "groq": _live_groq_status(),
             "git_branch": branch,
             "git_commit": commit,
             "baseline_config_id": BASELINE_CONFIG_ID,

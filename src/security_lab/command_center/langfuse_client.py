@@ -3,6 +3,8 @@
 import os
 from typing import Any
 
+from security_lab.command_center.sanitizer import sanitize_text
+
 
 class LangfuseTracker:
     def __init__(self) -> None:
@@ -19,12 +21,31 @@ class LangfuseTracker:
             "mode": "active" if self.enabled else "disabled_no_credentials",
         }
 
-    def record_trace(self, **kwargs: Any) -> None:
+    def sanitize_payload(
+        self,
+        payload: dict[str, Any],
+        extra_secrets: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        """Sanitize string fields before any optional telemetry emission."""
+        cleaned: dict[str, Any] = {}
+        for key, value in payload.items():
+            if isinstance(value, str):
+                cleaned[key] = sanitize_text(value, extra_secrets=extra_secrets)
+            else:
+                cleaned[key] = value
+        return cleaned
+
+    def record_trace(
+        self,
+        extra_secrets: tuple[str, ...] = (),
+        **kwargs: Any,
+    ) -> dict[str, Any] | None:
         """No-op when Langfuse credentials are absent or unreachable."""
+        sanitized = self.sanitize_payload(kwargs, extra_secrets=extra_secrets)
         if not self.enabled:
-            return
-        # PostgreSQL remains the source of truth; Langfuse errors must never break runs.
+            return None
+        # PostgreSQL/SQLite remains the source of truth; Langfuse errors must never break runs.
         try:
-            _ = kwargs
+            return sanitized
         except Exception:
-            return
+            return None
