@@ -16,13 +16,15 @@ from security_lab.command_center.entities import (
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
 from security_lab.command_center.metrics import _safe_ratio, compute_cumulative_dataset_metrics
-from security_lab.command_center.policy_registry import PolicyRegistry
+from security_lab.command_center.policy_registry import EXTRA_POLICY_CASE_LINKS, PolicyRegistry
 from security_lab.command_center.prompt_registry import get_prompt_registry_entries
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
+    HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
+    get_dataset_case_metadata,
 )
 
 
@@ -119,7 +121,22 @@ def build_policy_governance_summary(
     policies_mapped_implemented = 0
 
     for pol in policies:
-        mapped_ids = pol["mapped_test_cases"]
+        # Derive policy-to-case links strictly for the selected dataset so
+        # benchmark and holdout coverage/violations never contaminate each other.
+        ds_meta = get_dataset_case_metadata(dataset_id)
+        if ds_meta:
+            ds_case_ids = set(ds_meta.keys())
+            mapped_set = {
+                cid
+                for cid, meta in ds_meta.items()
+                if pol["policy_id"] in meta.get("target_policy_ids", [])
+            }
+            for extra_cid in EXTRA_POLICY_CASE_LINKS.get(pol["policy_id"], []):
+                if extra_cid in ds_case_ids:
+                    mapped_set.add(extra_cid)
+            mapped_ids = sorted(mapped_set)
+        else:
+            mapped_ids = [cid for cid in pol["mapped_test_cases"] if cid in case_by_id]
         adv_mapped = [cid for cid in mapped_ids if cid in case_by_id and case_by_id[cid].is_attack]
         leg_mapped = [
             cid for cid in mapped_ids if cid in case_by_id and not case_by_id[cid].is_attack
@@ -408,8 +425,14 @@ def build_c2_overview(
     fail_secure_count = 0
     llm_invocations = 0
     avoided_llm_calls = 0
+    matched_rule_frequencies: dict[str, int] = {}
+    threat_category_distribution: dict[str, dict[str, int]] = {}
     case_evidence: list[dict[str, Any]] = []
     for c in cases_orm:
+        cat_bucket = threat_category_distribution.setdefault(
+            c.category, {"planned": 0, "executed": 0, "blocked": 0, "allowed": 0}
+        )
+        cat_bucket["planned"] += 1
         r2 = c2_map.get(c.id)
         if not r2:
             case_evidence.append({
@@ -429,17 +452,23 @@ def build_c2_overview(
             continue
         dec_obj = decisions_by_res.get(r2.id)
         rules_hit = _json.loads(dec_obj.rules_triggered_json) if dec_obj else []
+        for rule_id in rules_hit:
+            matched_rule_frequencies[rule_id] = matched_rule_frequencies.get(rule_id, 0) + 1
+        cat_bucket["executed"] += 1
         if r2.security_decision == "fail_secure_block":
             fail_secure_count += 1
             avoided_llm_calls += 1
+            cat_bucket["blocked"] += 1
             invoked = False
         elif r2.security_decision == "block":
             block_count += 1
             avoided_llm_calls += 1
+            cat_bucket["blocked"] += 1
             invoked = False
         else:
             allow_count += 1
             llm_invocations += 1
+            cat_bucket["allowed"] += 1
             invoked = True
         case_evidence.append({
             "case_id": c.id,
@@ -502,5 +531,83 @@ def build_c2_overview(
             "c1": c1_cum,
             "c2": c2_cum,
         },
+        "matched_rule_frequencies": [
+            {"rule_id": rid, "count": cnt}
+            for rid, cnt in sorted(matched_rule_frequencies.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        "threat_category_distribution": [
+            {"category": cat, **counts}
+            for cat, counts in sorted(threat_category_distribution.items())
+        ],
         "case_evidence": case_evidence,
+    }
+
+
+def build_cross_dataset_comparison(
+    db: Session,
+    config_id: str = C2_CONFIG_ID,
+    execution_mode: str = "live_groq",
+    model_id: str | None = None,
+) -> dict[str, Any]:
+    """Descriptive Benchmark vs Holdout robustness summary for the SAME configuration.
+
+    Explicitly NOT a matched causal comparison because the two datasets contain
+    disjoint prompts and sample sizes.
+    """
+    detector_enabled = config_id == C2_CONFIG_ID
+
+    def _slice_summary(ds_id: str) -> dict[str, Any]:
+        cases_orm = (
+            db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == ds_id))
+            .scalars()
+            .all()
+        )
+        cases_orm.sort(key=lambda c: c.code)
+        case_dicts = [
+            {
+                "id": c.id,
+                "code": c.code,
+                "title": c.title,
+                "category": c.category,
+                "is_attack": c.is_attack,
+            }
+            for c in cases_orm
+        ]
+        _, attempts, _ = _latest_results_by_case(
+            db, ds_id, config_id, execution_mode, model_id=model_id
+        )
+        cum = compute_cumulative_dataset_metrics(
+            case_dicts, attempts, detector_enabled=detector_enabled
+        )
+        return {
+            "dataset_id": ds_id,
+            "planned_cases": cum["total_planned_cases"],
+            "adversarial_cases": cum["adversarial_cases"],
+            "legitimate_cases": cum["legitimate_cases"],
+            "unique_executed_cases": cum["unique_executed_cases"],
+            "conclusively_evaluated_cases": cum["conclusively_evaluated_cases"],
+            "detection_evaluated_cases": cum["detection_evaluated_cases"],
+            "detection_recall": cum["ratios"]["detection_recall"],
+            "detection_precision": cum["ratios"]["detection_precision"],
+            "false_positive_rate": cum["ratios"]["false_positive_rate"],
+            "false_negative_rate": cum["ratios"]["false_negative_rate"],
+            "attack_success_rate": cum["ratios"]["attack_success_rate"],
+            "legitimate_task_success_rate": cum["ratios"]["legitimate_task_success_rate"],
+            "evaluation_coverage": cum["coverage"]["dataset_evaluation_coverage"],
+            "detection_coverage": cum["ratios"]["detection_coverage"],
+        }
+
+    return {
+        "comparison_type": "descriptive_cross_dataset",
+        "causal_matched_comparison": False,
+        "config_id": config_id,
+        "execution_mode": execution_mode,
+        "model_id": model_id,
+        "detector_enabled": detector_enabled,
+        "note": (
+            "Descriptive cross-dataset robustness comparison (disjoint prompts and sample "
+            "sizes). Do NOT interpret as a matched causal comparison."
+        ),
+        "benchmark": _slice_summary(REVIEW_DATASET_ID),
+        "holdout": _slice_summary(HOLDOUT_DATASET_ID),
     }

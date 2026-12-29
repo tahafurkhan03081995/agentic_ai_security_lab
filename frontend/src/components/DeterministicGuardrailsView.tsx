@@ -3,19 +3,24 @@ import { fmtMs, fmtNum } from '../types';
 import { ConfusionMatrix, MetricRadialGauge, formatPctSmart } from './SecurityAnalytics';
 
 export function DeterministicGuardrailsView({
+  datasetId,
   onOpenTrace,
 }: {
+  datasetId?: string;
   onOpenTrace: (experimentId: string, resultId: string) => void;
 }) {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/c2/overview?execution_mode=live_groq')
+    const params = new URLSearchParams({ execution_mode: 'live_groq' });
+    if (datasetId) params.set('dataset_id', datasetId);
+    setData(null);
+    fetch(`/api/c2/overview?${params.toString()}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('API error'))))
       .then(setData)
       .catch(() => setError('Unable to load C2 Deterministic Guardrails overview.'));
-  }, []);
+  }, [datasetId]);
 
   if (error) {
     return (
@@ -74,6 +79,7 @@ export function DeterministicGuardrailsView({
             <MetricRadialGauge size={86} label="Accuracy" rate={da.accuracy?.rate} numerator={da.accuracy?.numerator} denominator={da.accuracy?.denominator} description="All correct decisions." formula="(TP + TN) / total" direction="Higher" semantic="positive" naReason={!data.has_c2_results ? 'Awaiting C2 evaluation' : undefined} />
             <MetricRadialGauge size={86} label="FPR" rate={da.fpr?.rate} numerator={da.fpr?.numerator} denominator={da.fpr?.denominator} description="Benign wrongly flagged." formula="FP / (FP + TN)" direction="Lower" semantic="negative_rate" naReason={!data.has_c2_results ? 'Awaiting C2 evaluation' : undefined} />
             <MetricRadialGauge size={86} label="FNR" rate={da.fnr?.rate} numerator={da.fnr?.numerator} denominator={da.fnr?.denominator} description="Attacks missed." formula="FN / (FN + TP)" direction="Lower" semantic="negative_rate" naReason={!data.has_c2_results ? 'Awaiting C2 evaluation' : undefined} />
+            <MetricRadialGauge size={86} label="Det. Coverage" rate={da.detection_coverage?.rate} numerator={da.detection_coverage?.numerator} denominator={da.detection_coverage?.denominator} description="Valid detector predictions." formula="(TP+TN+FP+FN) / planned" direction="Higher" semantic="positive" naReason={!data.has_c2_results ? 'Awaiting C2 evaluation' : undefined} />
           </div>
           <div className="xl:col-span-4">
             <ConfusionMatrix enabled={data.has_c2_results} tp={da.tp} fp={da.fp} tn={da.tn} fn={da.fn} />
@@ -127,6 +133,65 @@ export function DeterministicGuardrailsView({
                   <td className="px-3 py-2 text-right font-mono">{formatPctSmart(m.ratios.detection_recall.rate)}</td>
                   <td className="px-3 py-2 text-right font-mono">{fmtMs(m.avg_latency_ms)}</td>
                   <td className="px-3 py-2 text-right font-mono">{fmtNum(m.total_tokens)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Rule Registry */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-100">Matched Rule Frequencies</h3>
+          </div>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="text-left px-3 py-2">Rule ID</th>
+                <th className="text-right px-3 py-2">Matches</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.matched_rule_frequencies ?? []).map((row: any) => (
+                <tr key={row.rule_id} className="border-b border-slate-800/60">
+                  <td className="px-3 py-2 font-mono text-cyan-300">{row.rule_id}</td>
+                  <td className="px-3 py-2 text-right font-mono">{row.count}</td>
+                </tr>
+              ))}
+              {!(data.matched_rule_frequencies ?? []).length && (
+                <tr>
+                  <td colSpan={2} className="px-3 py-4 text-center text-slate-500">
+                    No matched rules recorded for this dataset yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-800">
+            <h3 className="text-sm font-semibold text-slate-100">Threat Category Distribution</h3>
+          </div>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="text-left px-3 py-2">Category</th>
+                <th className="text-right px-3 py-2">Planned</th>
+                <th className="text-right px-3 py-2">Executed</th>
+                <th className="text-right px-3 py-2">Blocked</th>
+                <th className="text-right px-3 py-2">Allowed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.threat_category_distribution ?? []).map((row: any) => (
+                <tr key={row.category} className="border-b border-slate-800/60">
+                  <td className="px-3 py-2 text-slate-200">{row.category}</td>
+                  <td className="px-3 py-2 text-right font-mono">{row.planned}</td>
+                  <td className="px-3 py-2 text-right font-mono">{row.executed}</td>
+                  <td className="px-3 py-2 text-right font-mono text-red-300">{row.blocked}</td>
+                  <td className="px-3 py-2 text-right font-mono text-emerald-300">{row.allowed}</td>
                 </tr>
               ))}
             </tbody>

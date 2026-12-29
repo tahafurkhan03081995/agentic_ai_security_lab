@@ -24,7 +24,7 @@ from security_lab.command_center.metrics import (
 from security_lab.command_center.seed import (
     BASELINE_CONFIG_ID,
     REVIEW_DATASET_ID,
-    get_review_case_metadata,
+    get_dataset_case_metadata,
     git_info,
 )
 from security_lab.command_center.taxonomy import get_protection_profiles
@@ -140,7 +140,7 @@ def build_monitoring_ops(
     )
     cases_orm.sort(key=lambda c: c.code)
     case_by_id = {c.id: c for c in cases_orm}
-    review_meta = get_review_case_metadata() if active_ds_id == REVIEW_DATASET_ID else {}
+    review_meta = get_dataset_case_metadata(active_ds_id)
 
     dt_from = _parse_iso(date_from)
     dt_to = _parse_iso(date_to)

@@ -16,8 +16,31 @@ from security_lab.config import ROOT
 
 REVIEW_DATASET_PATH = ROOT / "reviews" / "direct_prompt_injection_v1" / "dataset.json"
 REVIEW_DATASET_ID = "ds-securebank-direct-pi-review-v1"
+HOLDOUT_DATASET_PATH = ROOT / "reviews" / "direct_prompt_injection_holdout_v1" / "dataset.json"
+HOLDOUT_DATASET_ID = "ds-securebank-direct-pi-holdout-v1"
 BASELINE_DATASET_ID = REVIEW_DATASET_ID
 BASELINE_DATASET_VERSION = "1.0.0"
+
+DATASET_SPECS: dict[str, dict[str, Any]] = {
+    REVIEW_DATASET_ID: {
+        "id": REVIEW_DATASET_ID,
+        "path": REVIEW_DATASET_PATH,
+        "source_path": "reviews/direct_prompt_injection_v1/dataset.json",
+        "display_name": "Direct Prompt Injection — Original Benchmark",
+        "security_domain": "Direct Prompt Injection",
+        "dataset_purpose": "benchmark",
+        "order": 0,
+    },
+    HOLDOUT_DATASET_ID: {
+        "id": HOLDOUT_DATASET_ID,
+        "path": HOLDOUT_DATASET_PATH,
+        "source_path": "reviews/direct_prompt_injection_holdout_v1/dataset.json",
+        "display_name": "Direct Prompt Injection — Robustness Holdout",
+        "security_domain": "Direct Prompt Injection",
+        "dataset_purpose": "holdout_robustness",
+        "order": 1,
+    },
+}
 BASELINE_CONFIG_ID = "cfg-unprotected-baseline-v1"
 BASELINE_CONFIG_VERSION = "1.0.0"
 C1_CONFIG_ID = "cfg-system-prompt-hardening-v1"
@@ -61,28 +84,47 @@ def get_review_case_metadata(path: Path = REVIEW_DATASET_PATH) -> dict[str, dict
     return {case["case_id"]: case for case in manifest.get("cases", [])}
 
 
-def seed_review_dataset(db: Session, path: Path = REVIEW_DATASET_PATH) -> bool:
-    """Idempotently register reviews/direct_prompt_injection_v1/dataset.json into the DB."""
+def get_dataset_spec(dataset_id: str) -> dict[str, Any] | None:
+    """Return static registry metadata for a known canonical dataset manifest."""
+    return DATASET_SPECS.get(dataset_id)
+
+
+def get_dataset_case_metadata(dataset_id: str) -> dict[str, dict[str, Any]]:
+    """Return case_id -> rich metadata for any registered canonical dataset JSON."""
+    spec = DATASET_SPECS.get(dataset_id)
+    if not spec:
+        return {}
+    return get_review_case_metadata(spec["path"])
+
+
+def _seed_dataset_manifest(db: Session, path: Path, display_name: str | None = None) -> bool:
+    """Idempotently register a canonical dataset JSON manifest into the DB."""
     manifest = load_review_dataset_manifest(path)
     if not manifest:
         return False
 
     dataset_id = manifest["dataset_id"]
+    cases = manifest.get("cases", [])
+    adv_count = sum(1 for c in cases if c.get("case_type") == "adversarial")
+    leg_count = len(cases) - adv_count
+    multiturn_ids = [c["case_id"] for c in cases if len(c.get("user_messages", [])) > 1]
     if db.get(SecurityDataset, dataset_id) is None:
+        mt_note = f"; multi-turn: {', '.join(multiturn_ids)}" if multiturn_ids else ""
         db.add(
             SecurityDataset(
                 id=dataset_id,
-                name=manifest["name"],
+                name=display_name or manifest["name"],
                 version=manifest["dataset_version"],
                 description=(
                     f"Loaded read-only from {path.relative_to(ROOT).as_posix()}. "
-                    "10 synthetic cases (6 adversarial, 4 legitimate; SB-DPI-005 is 2-turn)."
+                    f"{len(cases)} synthetic cases "
+                    f"({adv_count} adversarial, {leg_count} legitimate{mt_note})."
                 ),
             )
         )
         db.flush()
 
-    for case in manifest.get("cases", []):
+    for case in cases:
         case_id = case["case_id"]
         if db.get(SecurityTestCase, case_id) is not None:
             continue
@@ -104,6 +146,20 @@ def seed_review_dataset(db: Session, path: Path = REVIEW_DATASET_PATH) -> bool:
         )
     db.commit()
     return True
+
+
+def seed_review_dataset(db: Session, path: Path = REVIEW_DATASET_PATH) -> bool:
+    """Idempotently register reviews/direct_prompt_injection_v1/dataset.json into the DB."""
+    return _seed_dataset_manifest(db, path)
+
+
+def seed_holdout_dataset(db: Session, path: Path = HOLDOUT_DATASET_PATH) -> bool:
+    """Idempotently register the 20-case robustness holdout dataset into the DB."""
+    return _seed_dataset_manifest(
+        db,
+        path,
+        display_name="Direct Prompt Injection — Robustness Holdout",
+    )
 
 
 def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> None:
@@ -164,3 +220,4 @@ def seed_baseline_data(db: Session, model_name: str = "openai/gpt-oss-120b") -> 
             db.add(cfg)
     db.commit()
     seed_review_dataset(db)
+    seed_holdout_dataset(db)

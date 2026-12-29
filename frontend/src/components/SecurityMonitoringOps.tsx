@@ -32,8 +32,10 @@ function ratioText(entry: RatioEntry | undefined, naReason?: string): string {
 }
 
 export function SecurityMonitoringOps({
+  datasetId,
   onOpenTrace,
 }: {
+  datasetId?: string;
   onOpenTrace: (experimentId: string, resultId: string) => void;
 }) {
   const [data, setData] = useState<any>(null);
@@ -54,6 +56,7 @@ export function SecurityMonitoringOps({
     setError(null);
     try {
       const params = new URLSearchParams();
+      if (datasetId) params.set('dataset_id', datasetId);
       params.set('execution_mode', executionMode);
       params.set('view_mode', viewMode);
       if (attackCategory) params.set('attack_category', attackCategory);
@@ -73,7 +76,7 @@ export function SecurityMonitoringOps({
 
   useEffect(() => {
     fetchOps();
-  }, [executionMode, viewMode, attackCategory, evaluatorVersion, attackOutcome, severity, experimentId]);
+  }, [datasetId, executionMode, viewMode, attackCategory, evaluatorVersion, attackOutcome, severity, experimentId]);
 
   const resetFilters = () => {
     setAttackCategory('');

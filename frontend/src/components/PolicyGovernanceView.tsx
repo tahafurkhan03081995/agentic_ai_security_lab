@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { formatPctSmart } from './SecurityAnalytics';
 
 export function PolicyGovernanceView({
+  datasetId,
   onOpenTrace,
 }: {
+  datasetId?: string;
   onOpenTrace: (experimentId: string, resultId: string) => void;
 }) {
   const [data, setData] = useState<any>(null);
@@ -12,12 +14,12 @@ export function PolicyGovernanceView({
   const [selectedId, setSelectedId] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
-  const load = async (cfg: string) => {
+  const load = async (cfg: string, dsId?: string) => {
     try {
       setError(null);
-      const res = await fetch(
-        `/api/policies?config_id=${encodeURIComponent(cfg)}&execution_mode=live_groq`
-      );
+      const params = new URLSearchParams({ config_id: cfg, execution_mode: 'live_groq' });
+      if (dsId) params.set('dataset_id', dsId);
+      const res = await fetch(`/api/policies?${params.toString()}`);
       if (!res.ok) throw new Error('Failed to load policies');
       const json = await res.json();
       setData(json);
@@ -30,8 +32,8 @@ export function PolicyGovernanceView({
   };
 
   useEffect(() => {
-    load(configId);
-  }, [configId]);
+    load(configId, datasetId);
+  }, [configId, datasetId]);
 
   if (error) {
     return (

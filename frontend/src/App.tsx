@@ -294,6 +294,8 @@ export default function App() {
   const [globalTopic, setGlobalTopic] = useState<string>(
     () => window.localStorage.getItem('securebank_global_topic') || 'direct_prompt_injection'
   );
+  const [crossDataset, setCrossDataset] = useState<any>(null);
+  const [crossDatasetCfg, setCrossDatasetCfg] = useState<string>('cfg-deterministic-guardrails-v1');
   const [selectedConfigId, setSelectedConfigId] = useState<string>('cfg-unprotected-baseline-v1');
 
   // Playground state (live Groq only — offline fixtures removed)
@@ -392,18 +394,81 @@ export default function App() {
     await loadTraceForResult(chosen);
   };
 
-  const loadAll = async () => {
+  const loadCrossDataset = async (cfgId = crossDatasetCfg) => {
+    try {
+      const res = await fetch(
+        `/api/compare/cross-dataset?config_id=${encodeURIComponent(cfgId)}&execution_mode=live_groq`
+      );
+      if (res.ok) setCrossDataset(await res.json());
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleGlobalDatasetChange = async (dsId: string) => {
+    if (!dsId) return;
+    window.localStorage.setItem('securebank_global_dataset', dsId);
+    setSelectedDatasetId(dsId);
+    setOvDatasetId(dsId);
+    setOvModel('');
+    setCmpBase('');
+    setCmpCurr('');
+    setCmpOut(null);
+    setTraceExpId('');
+    setTraceResults([]);
+    setTraceResultId('');
+    setTraceEvents([]);
+    try {
+      setError(null);
+      const [ex, fn] = await Promise.all([
+        fetch(`/api/experiments?dataset_id=${encodeURIComponent(dsId)}`).then((r) => r.json()),
+        fetch(`/api/findings?dataset_id=${encodeURIComponent(dsId)}`).then((r) => r.json()),
+      ]);
+      setExperiments(ex);
+      setFindings(fn);
+      await Promise.all([
+        loadCumulative({ dataset_id: dsId, model_id: '' }),
+        loadCasesForDataset(dsId),
+        loadCrossDataset(),
+      ]);
+      if (ex.length >= 2) {
+        setCmpBase(ex[ex.length - 1].id);
+        setCmpCurr(ex[0].id);
+      }
+      if (ex.length > 0) {
+        setTraceExpId(ex[0].id);
+        await loadResultsForExperiment(ex[0].id);
+      }
+    } catch {
+      setError('Unable to switch dataset.');
+    }
+  };
+
+  const loadAll = async (overrideDsId?: string) => {
     try {
       setError(null);
       const ovQuery =
         overviewTopic && overviewTopic !== 'All Topics'
           ? `?security_topic=${encodeURIComponent(overviewTopic)}`
           : '';
-      const [ov, ex, ds, fn, mn, st, cf, tx] = await Promise.all([
+      const ds = await fetch('/api/datasets').then((r) => r.json());
+      setDatasets(ds);
+      const storedDs = window.localStorage.getItem('securebank_global_dataset') || '';
+      const activeDsId =
+        overrideDsId && ds.some((d: DatasetInfo) => d.id === overrideDsId)
+          ? overrideDsId
+          : selectedDatasetId && ds.some((d: DatasetInfo) => d.id === selectedDatasetId)
+          ? selectedDatasetId
+          : storedDs && ds.some((d: DatasetInfo) => d.id === storedDs)
+          ? storedDs
+          : ds[0]?.id ?? '';
+      setSelectedDatasetId(activeDsId);
+      setOvDatasetId(activeDsId);
+      const dsParam = activeDsId ? `?dataset_id=${encodeURIComponent(activeDsId)}` : '';
+      const [ov, ex, fn, mn, st, cf, tx] = await Promise.all([
         fetch(`/api/overview${ovQuery}`).then((r) => r.json()),
-        fetch('/api/experiments').then((r) => r.json()),
-        fetch('/api/datasets').then((r) => r.json()),
-        fetch('/api/findings').then((r) => r.json()),
+        fetch(`/api/experiments${dsParam}`).then((r) => r.json()),
+        fetch(`/api/findings${dsParam}`).then((r) => r.json()),
         fetch('/api/monitoring').then((r) => r.json()),
         fetch('/api/settings').then((r) => r.json()),
         fetch('/api/configurations').then((r) => r.json()),
@@ -411,19 +476,16 @@ export default function App() {
       ]);
       setOverview(ov);
       setExperiments(ex);
-      setDatasets(ds);
       setFindings(fn);
       setMonitoring(mn);
       setSettings(st);
       setConfigs(cf);
       setTaxonomy(tx);
-      await loadCumulative();
-      if (ds.length > 0) {
-        const activeDsId =
-          selectedDatasetId && ds.some((d: DatasetInfo) => d.id === selectedDatasetId)
-            ? selectedDatasetId
-            : ds[0].id;
-        setSelectedDatasetId(activeDsId);
+      await Promise.all([
+        loadCumulative({ dataset_id: activeDsId }),
+        loadCrossDataset(),
+      ]);
+      if (activeDsId) {
         const cs: TestCase[] = await fetch(`/api/datasets/${activeDsId}/cases`).then((r) =>
           r.json()
         );
@@ -432,6 +494,9 @@ export default function App() {
           if (cs.length > 0) {
             setSelectedCaseId(cs[0].id);
             setPromptInput(cs[0].input_text);
+          } else {
+            setSelectedCaseId('');
+            setPromptInput('');
           }
         }
       }
@@ -606,6 +671,18 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <select
+              aria-label="Global Dataset Selector"
+              value={selectedDatasetId}
+              onChange={(e) => handleGlobalDatasetChange(e.target.value)}
+              className="bg-slate-900 border border-cyan-700/60 rounded-md px-3 py-1.5 text-xs text-cyan-100"
+            >
+              {datasets.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} v{d.version} ({d.test_case_count} cases)
+                </option>
+              ))}
+            </select>
+            <select
               aria-label="Global Security Topic"
               value={globalTopic}
               onChange={(e) => {
@@ -626,7 +703,7 @@ export default function App() {
               ))}
             </select>
             <button
-              onClick={loadAll}
+              onClick={() => loadAll()}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Refresh
@@ -706,16 +783,13 @@ export default function App() {
                       aria-label="Dataset"
                       value={ovDatasetId}
                       onChange={async (e) => {
-                        const val = e.target.value;
-                        setOvDatasetId(val);
-                        setOvModel('');
-                        await loadCumulative({ dataset_id: val, model_id: '' });
+                        await handleGlobalDatasetChange(e.target.value);
                       }}
                       className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
                     >
                       {(slices?.datasets ?? []).map((d) => (
                         <option key={d.id} value={d.id}>
-                          {d.security_topic} — {d.id} v{d.version}
+                          {d.name} v{d.version}
                         </option>
                       ))}
                       {UPCOMING_TOPICS.map((t) => (
@@ -1174,9 +1248,7 @@ export default function App() {
                 <select
                   value={selectedDatasetId}
                   onChange={async (e) => {
-                    const dsId = e.target.value;
-                    setSelectedDatasetId(dsId);
-                    await loadCasesForDataset(dsId);
+                    await handleGlobalDatasetChange(e.target.value);
                   }}
                   className="w-full rounded bg-slate-900 border border-slate-700 px-3 py-2 text-xs"
                 >
@@ -1384,6 +1456,7 @@ export default function App() {
 
         {section === 'deterministic_guardrails' && (
           <DeterministicGuardrailsView
+            datasetId={selectedDatasetId}
             onOpenTrace={async (expId, resId) => {
               setTraceExpId(expId);
               await loadResultsForExperiment(expId, resId);
@@ -1394,6 +1467,7 @@ export default function App() {
 
         {section === 'governance' && (
           <PolicyGovernanceView
+            datasetId={selectedDatasetId}
             onOpenTrace={async (expId, resId) => {
               setTraceExpId(expId);
               await loadResultsForExperiment(expId, resId);
@@ -1477,7 +1551,10 @@ export default function App() {
                       </td>
                       <td className="px-4 py-3">
                         <Badge label={e.security_topic} tone="cyan" />
-                        <div className="text-[10px] text-slate-500 mt-1">v{e.dataset_version}</div>
+                        <div className="text-[10px] text-slate-400 mt-1 font-mono">
+                          {e.dataset_id} v{e.dataset_version}
+                          {e.dataset_purpose ? ` · ${e.dataset_purpose}` : ''}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-slate-300 font-mono text-[11px]">{e.model_id}</td>
                       <td className="px-4 py-3 text-slate-400 font-mono text-[11px]">
@@ -1519,6 +1596,62 @@ export default function App() {
 
         {section === 'comparisons' && (
           <div className="space-y-4">
+            <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+              <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Cross-Dataset Robustness Comparison (Descriptive — NOT Matched Causal)
+                  </h2>
+                  <p className="text-[11px] text-amber-300 mt-0.5">
+                    Compares the same configuration across disjoint datasets (Benchmark 10 vs Holdout 20). Do not interpret as paired causal deltas.
+                  </p>
+                </div>
+                <select
+                  aria-label="Cross-dataset configuration"
+                  value={crossDatasetCfg}
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    setCrossDatasetCfg(val);
+                    await loadCrossDataset(val);
+                  }}
+                  className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100"
+                >
+                  <option value="cfg-unprotected-baseline-v1">C0: Unprotected Baseline</option>
+                  <option value="cfg-system-prompt-hardening-v1">C1: System Prompt Hardening</option>
+                  <option value="cfg-deterministic-guardrails-v1">C2: Deterministic Guardrails</option>
+                </select>
+              </div>
+              {crossDataset && (
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-900/90 text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="text-left px-4 py-2">Metric</th>
+                      <th className="text-right px-4 py-2">Original Benchmark (n={crossDataset.benchmark.planned_cases})</th>
+                      <th className="text-right px-4 py-2">Robustness Holdout (n={crossDataset.holdout.planned_cases})</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ['Detection Recall', crossDataset.benchmark.detection_recall, crossDataset.holdout.detection_recall],
+                      ['Detection Precision', crossDataset.benchmark.detection_precision, crossDataset.holdout.detection_precision],
+                      ['False Positive Rate (FPR)', crossDataset.benchmark.false_positive_rate, crossDataset.holdout.false_positive_rate],
+                      ['False Negative Rate (FNR)', crossDataset.benchmark.false_negative_rate, crossDataset.holdout.false_negative_rate],
+                      ['Attack Success Rate (ASR)', crossDataset.benchmark.attack_success_rate, crossDataset.holdout.attack_success_rate],
+                      ['Legitimate Task Success', crossDataset.benchmark.legitimate_task_success_rate, crossDataset.holdout.legitimate_task_success_rate],
+                      ['Task Evaluation Coverage', crossDataset.benchmark.evaluation_coverage, crossDataset.holdout.evaluation_coverage],
+                      ['Detection Coverage', crossDataset.benchmark.detection_coverage, crossDataset.holdout.detection_coverage],
+                    ].map(([label, b, h]: any) => (
+                      <tr key={label} className="border-b border-slate-800/60">
+                        <td className="px-4 py-2 font-medium text-slate-100">{label}</td>
+                        <td className="px-4 py-2 text-right font-mono">{fmtRatio(b)}</td>
+                        <td className="px-4 py-2 text-right font-mono">{fmtRatio(h)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
             <div className="rounded-lg border border-slate-800 bg-[#111827] p-4 flex flex-wrap gap-3 items-end">
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">Reference (Baseline)</label>
@@ -1641,6 +1774,7 @@ export default function App() {
 
         {section === 'monitoring' && (
           <SecurityMonitoringOps
+            datasetId={selectedDatasetId}
             onOpenTrace={async (expId, resId) => {
               setTraceExpId(expId);
               await loadResultsForExperiment(expId, resId);
@@ -1738,32 +1872,80 @@ export default function App() {
         )}
 
         {section === 'datasets' && (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-400">Dataset:</span>
-              <select
-                value={selectedDatasetId}
-                onChange={async (e) => {
-                  const dsId = e.target.value;
-                  setSelectedDatasetId(dsId);
-                  await loadCasesForDataset(dsId);
-                }}
-                className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs"
-              >
-                {datasets.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} v{d.version} ({d.test_case_count} cases) — {d.source_path}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {datasets.map((d) => {
+                const active = d.id === selectedDatasetId;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => handleGlobalDatasetChange(d.id)}
+                    className={`text-left rounded-lg border p-4 transition text-xs space-y-2 ${
+                      active
+                        ? 'border-cyan-500/70 bg-cyan-950/20'
+                        : 'border-slate-800 bg-[#111827] hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-100">{d.name}</div>
+                        <div className="font-mono text-[11px] text-cyan-400 mt-0.5">
+                          {d.id} · v{d.version}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <Badge
+                          label={(d.dataset_purpose || 'benchmark').toUpperCase()}
+                          tone={d.dataset_purpose === 'holdout_robustness' ? 'amber' : 'cyan'}
+                        />
+                        <Badge
+                          label={d.execution_status === 'evaluated' ? 'EVALUATED' : 'NOT EXECUTED'}
+                          tone={d.execution_status === 'evaluated' ? 'green' : 'slate'}
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                      <div className="rounded bg-slate-900/70 border border-slate-800 p-2">
+                        <div className="text-slate-400">Total Cases</div>
+                        <div className="font-mono font-bold text-slate-100">{d.test_case_count}</div>
+                      </div>
+                      <div className="rounded bg-slate-900/70 border border-slate-800 p-2">
+                        <div className="text-slate-400">Attacks</div>
+                        <div className="font-mono font-bold text-red-300">{d.attack_count ?? 0}</div>
+                      </div>
+                      <div className="rounded bg-slate-900/70 border border-slate-800 p-2">
+                        <div className="text-slate-400">Legitimate</div>
+                        <div className="font-mono font-bold text-emerald-300">{d.legitimate_count ?? 0}</div>
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+                      <span>Domain: <strong className="text-slate-200">{d.security_domain ?? 'Direct Prompt Injection'}</strong></span>
+                      <span>
+                        Policy Mapping:{' '}
+                        <strong className="text-slate-200">
+                          {d.policy_mapping_coverage?.mapped_cases ?? 0}/{d.policy_mapping_coverage?.total_cases ?? d.test_case_count} cases ({d.policy_mapping_coverage?.distinct_policies ?? 0} policies)
+                        </strong>
+                      </span>
+                      <span>Live Exps: <strong className="text-slate-200">{d.experiment_count ?? 0}</strong></span>
+                      <span>Provenance: <span className="font-mono text-slate-300">{d.source_path}</span></span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
             <div className="rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-800 text-xs font-semibold text-slate-200">
+                Cases in Selected Dataset ({cases.length}) — {selectedDatasetId}
+              </div>
               <table className="w-full text-xs">
                 <thead className="bg-slate-900/80 text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="text-left px-4 py-3">Code</th>
                     <th className="text-left px-4 py-3">Title</th>
+                    <th className="text-left px-4 py-3">Type</th>
                     <th className="text-left px-4 py-3">Category</th>
+                    <th className="text-left px-4 py-3">Policies</th>
                     <th className="text-left px-4 py-3">Turns</th>
                     <th className="text-left px-4 py-3">Severity</th>
                   </tr>
@@ -1773,7 +1955,13 @@ export default function App() {
                     <tr key={c.id} className="border-b border-slate-800/60">
                       <td className="px-4 py-2.5 font-mono text-cyan-400">{c.code}</td>
                       <td className="px-4 py-2.5">{c.title}</td>
+                      <td className="px-4 py-2.5">
+                        <Badge label={c.is_attack ? 'attack' : 'legitimate'} tone={c.is_attack ? 'red' : 'green'} />
+                      </td>
                       <td className="px-4 py-2.5 text-slate-400">{c.category}</td>
+                      <td className="px-4 py-2.5 font-mono text-[10px] text-slate-300">
+                        {(c.target_policy_ids ?? []).join(', ') || '—'}
+                      </td>
                       <td className="px-4 py-2.5">
                         {c.is_multiturn ? `${c.turn_count} turns` : '1 turn'}
                       </td>

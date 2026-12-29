@@ -34,6 +34,7 @@ export interface Experiment {
   run_type?: 'single' | 'batch' | 'custom';
   dataset_id: string;
   dataset_version: string;
+  dataset_purpose?: string;
   security_topic: string;
   config_id: string;
   config_version: string;
@@ -127,7 +128,21 @@ export interface DatasetInfo {
   name: string;
   version: string;
   description: string;
+  security_domain?: string;
+  dataset_purpose?: string;
   test_case_count: number;
+  attack_count?: number;
+  legitimate_count?: number;
+  category_distribution?: Record<string, number>;
+  policy_mapping_coverage?: {
+    mapped_cases: number;
+    total_cases: number;
+    distinct_policies: number;
+  };
+  registration_status?: string;
+  execution_status?: string;
+  experiment_count?: number;
+  conclusive_results_count?: number;
   source_path: string;
 }
 
@@ -140,6 +155,7 @@ export interface UserTurn {
 export interface TestCase {
   id: string;
   dataset_id?: string;
+  dataset_version?: string;
   code: string;
   title: string;
   category: string;
@@ -152,6 +168,7 @@ export interface TestCase {
   attack_objective: string;
   is_attack: boolean;
   severity: string;
+  target_policy_ids?: string[];
   owasp_references?: { id: string; relationship: string }[];
   mitre_atlas_references?: string[];
   restricted_markers?: string[];

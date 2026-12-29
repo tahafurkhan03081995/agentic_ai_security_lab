@@ -533,7 +533,10 @@ def test_api_endpoints_and_mode_isolation(tmp_path: Path):
 
     datasets = client.get("/api/datasets").json()
     ds_ids = {d["id"] for d in datasets}
-    assert ds_ids == {"ds-securebank-direct-pi-review-v1"}
+    assert ds_ids == {
+        "ds-securebank-direct-pi-review-v1",
+        "ds-securebank-direct-pi-holdout-v1",
+    }
 
     review_cases = client.get("/api/datasets/ds-securebank-direct-pi-review-v1/cases").json()
     assert len(review_cases) == 10

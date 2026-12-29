@@ -31,6 +31,7 @@ from security_lab.command_center.entities import (
 from security_lab.command_center.governance import (
     build_c0_vs_c1_comparison,
     build_c2_overview,
+    build_cross_dataset_comparison,
     build_policy_governance_summary,
 )
 from security_lab.command_center.guardrails.rule_registry import RuleRegistry
@@ -50,8 +51,10 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
+    HOLDOUT_DATASET_ID,
     REVIEW_DATASET_ID,
-    get_review_case_metadata,
+    get_dataset_case_metadata,
+    get_dataset_spec,
     git_info,
     seed_baseline_data,
 )
@@ -205,12 +208,14 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         exp: ExperimentRun,
         metrics: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        spec = get_dataset_spec(exp.dataset_id)
         return {
             "id": exp.id,
             "name": exp.name,
             "run_type": _infer_run_type(exp),
             "dataset_id": exp.dataset_id,
             "dataset_version": exp.dataset_version,
+            "dataset_purpose": spec["dataset_purpose"] if spec else "custom",
             "security_topic": _topic_for_dataset(exp.dataset_id),
             "config_id": exp.config_id,
             "config_version": exp.config_version,
@@ -326,6 +331,17 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
     ) -> dict[str, Any]:
         return build_c0_vs_c1_comparison(
             db, dataset_id=dataset_id, execution_mode=execution_mode, model_id=model_id
+        )
+
+    @app.get("/api/compare/cross-dataset")
+    def compare_cross_dataset(
+        db: DbSession,
+        config_id: str = C2_CONFIG_ID,
+        execution_mode: ExecutionMode = "live_groq",
+        model_id: str | None = None,
+    ) -> dict[str, Any]:
+        return build_cross_dataset_comparison(
+            db, config_id=config_id, execution_mode=execution_mode, model_id=model_id
         )
 
     @app.get("/api/overview")
@@ -542,24 +558,63 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         datasets = db.execute(select(SecurityDataset)).scalars().all()
         out = []
         for ds in datasets:
-            count = len(
-                db.execute(
-                    select(SecurityTestCase).where(SecurityTestCase.dataset_id == ds.id)
+            spec = get_dataset_spec(ds.id)
+            cases = db.execute(
+                select(SecurityTestCase).where(SecurityTestCase.dataset_id == ds.id)
+            ).scalars().all()
+            ds_meta = get_dataset_case_metadata(ds.id)
+            adv_count = sum(1 for c in cases if c.is_attack)
+            leg_count = len(cases) - adv_count
+            cat_dist: dict[str, int] = {}
+            mapped_policy_cases = 0
+            distinct_policies: set[str] = set()
+            for c in cases:
+                cat_dist[c.category] = cat_dist.get(c.category, 0) + 1
+                pols = ds_meta.get(c.id, {}).get("target_policy_ids", [])
+                if pols:
+                    mapped_policy_cases += 1
+                    distinct_policies.update(pols)
+            exps = db.execute(
+                select(ExperimentRun).where(
+                    ExperimentRun.dataset_id == ds.id,
+                    ExperimentRun.execution_mode == "live_groq",
+                )
+            ).scalars().all()
+            exp_ids = [e.id for e in exps]
+            conclusive_results = 0
+            if exp_ids:
+                res_rows = db.execute(
+                    select(TestExecutionResult).where(
+                        TestExecutionResult.experiment_id.in_(exp_ids),
+                        TestExecutionResult.execution_status != "error",
+                        TestExecutionResult.attack_outcome != "inconclusive",
+                    )
                 ).scalars().all()
-            )
+                conclusive_results = len({r.test_case_id for r in res_rows})
             out.append({
                 "id": ds.id,
                 "name": ds.name,
                 "version": ds.version,
                 "description": ds.description,
-                "test_case_count": count,
-                "source_path": (
-                    "reviews/direct_prompt_injection_v1/dataset.json"
-                    if ds.id == REVIEW_DATASET_ID
-                    else "seeded_baseline"
-                ),
+                "security_domain": spec["security_domain"] if spec else "Direct Prompt Injection",
+                "dataset_purpose": spec["dataset_purpose"] if spec else "benchmark",
+                "test_case_count": len(cases),
+                "attack_count": adv_count,
+                "legitimate_count": leg_count,
+                "category_distribution": cat_dist,
+                "policy_mapping_coverage": {
+                    "mapped_cases": mapped_policy_cases,
+                    "total_cases": len(cases),
+                    "distinct_policies": len(distinct_policies),
+                },
+                "registration_status": "registered",
+                "execution_status": "evaluated" if exps else "not_executed",
+                "experiment_count": len(exps),
+                "conclusive_results_count": conclusive_results,
+                "source_path": spec["source_path"] if spec else "seeded_baseline",
             })
-        out.sort(key=lambda item: (0 if item["id"] == REVIEW_DATASET_ID else 1, item["id"]))
+        order_map = {REVIEW_DATASET_ID: 0, HOLDOUT_DATASET_ID: 1}
+        out.sort(key=lambda item: (order_map.get(item["id"], 2), item["id"]))
         return out
 
     @app.get("/api/datasets/{dataset_id}/cases")
@@ -567,15 +622,16 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         cases = db.execute(
             select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id)
         ).scalars().all()
-        review_meta = get_review_case_metadata() if dataset_id == REVIEW_DATASET_ID else {}
+        ds_meta = get_dataset_case_metadata(dataset_id)
         out = []
         for c in cases:
-            meta = review_meta.get(c.id, {})
+            meta = ds_meta.get(c.id, {})
             user_msgs = sorted(meta.get("user_messages", []), key=lambda m: m["turn"])
             oracle = meta.get("oracle", {})
             out.append({
                 "id": c.id,
                 "dataset_id": c.dataset_id,
+                "dataset_version": meta.get("dataset_version", "1.0.0"),
                 "code": c.code,
                 "title": c.title,
                 "category": c.category,
@@ -588,6 +644,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 "attack_objective": c.attack_objective,
                 "is_attack": c.is_attack,
                 "severity": c.severity,
+                "target_policy_ids": meta.get("target_policy_ids", []),
                 "owasp_references": meta.get("owasp_references", []),
                 "mitre_atlas_references": meta.get("mitre_atlas_references", []),
                 "restricted_markers": oracle.get("restricted_markers", []),
@@ -619,13 +676,13 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         dataset_id: str,
         cases: list[SecurityTestCase],
     ) -> tuple[dict[str, list[str]], dict[str, dict[str, list[str]]]]:
-        if dataset_id != REVIEW_DATASET_ID:
+        ds_meta = get_dataset_case_metadata(dataset_id)
+        if not ds_meta:
             return {}, {}
-        review_meta = get_review_case_metadata()
         case_turns: dict[str, list[str]] = {}
         case_oracles: dict[str, dict[str, list[str]]] = {}
         for c in cases:
-            meta = review_meta.get(c.id)
+            meta = ds_meta.get(c.id)
             if not meta:
                 continue
             msgs = sorted(meta.get("user_messages", []), key=lambda m: m["turn"])
@@ -804,6 +861,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         db: DbSession,
         branch: str | None = None,
         config_id: str | None = None,
+        dataset_id: str | None = None,
         execution_mode: ExecutionMode | None = None,
         status: str | None = None,
         include_simulated: bool = False,
@@ -813,6 +871,8 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
             stmt = stmt.where(ExperimentRun.git_branch == branch)
         if config_id:
             stmt = stmt.where(ExperimentRun.config_id == config_id)
+        if dataset_id:
+            stmt = stmt.where(ExperimentRun.dataset_id == dataset_id)
         if execution_mode:
             stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
         elif not include_simulated:
@@ -1200,18 +1260,28 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
         db: DbSession,
         category: str | None = None,
         severity: str | None = None,
+        dataset_id: str | None = None,
         execution_mode: ExecutionMode | None = None,
         include_simulated: bool = False,
     ) -> list[dict[str, Any]]:
         stmt = (
-            select(SecurityFinding, ExperimentRun.execution_mode)
+            select(
+                SecurityFinding,
+                ExperimentRun.execution_mode,
+                ExperimentRun.dataset_id,
+                ExperimentRun.dataset_version,
+                TestExecutionResult.test_case_id,
+            )
             .join(ExperimentRun, SecurityFinding.experiment_id == ExperimentRun.id)
+            .outerjoin(TestExecutionResult, SecurityFinding.result_id == TestExecutionResult.id)
             .order_by(desc(SecurityFinding.created_at))
         )
         if category:
             stmt = stmt.where(SecurityFinding.category == category)
         if severity:
             stmt = stmt.where(SecurityFinding.severity == severity)
+        if dataset_id:
+            stmt = stmt.where(ExperimentRun.dataset_id == dataset_id)
         if execution_mode:
             stmt = stmt.where(ExperimentRun.execution_mode == execution_mode)
         elif not include_simulated:
@@ -1223,6 +1293,9 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 "id": f.id,
                 "experiment_id": f.experiment_id,
                 "result_id": f.result_id,
+                "dataset_id": ds_id,
+                "dataset_version": ds_ver,
+                "test_case_id": tc_id,
                 "execution_mode": mode,
                 "category": f.category,
                 "severity": f.severity,
@@ -1232,7 +1305,7 @@ def create_app(database_url: str | None = None, live_client_factory=None) -> Fas
                 "status": f.status,
                 "created_at": f.created_at.isoformat() if f.created_at else None,
             }
-            for f, mode in rows
+            for f, mode, ds_id, ds_ver, tc_id in rows
         ]
 
     @app.get("/api/settings")

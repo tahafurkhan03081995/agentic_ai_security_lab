@@ -41,8 +41,8 @@ from security_lab.command_center.seed import (
     BASELINE_DATASET_VERSION,
     C1_CONFIG_ID,
     C2_CONFIG_ID,
-    REVIEW_DATASET_ID,
-    get_review_case_metadata,
+    DATASET_SPECS,
+    get_dataset_case_metadata,
     git_info,
 )
 from security_lab.data_loader import load_datasets
@@ -932,13 +932,13 @@ def reevaluate_recorded_results(db: Session) -> list[dict[str, Any]]:
     ``metric_snapshots`` row for every updated experiment without deleting old
     snapshots or duplicating experiment/result rows.
     """
-    review_meta = get_review_case_metadata()
     exps = db.execute(select(ExperimentRun).order_by(ExperimentRun.started_at)).scalars().all()
     changes: list[dict[str, Any]] = []
 
     for exp in exps:
-        if exp.dataset_id != REVIEW_DATASET_ID:
+        if exp.dataset_id not in DATASET_SPECS:
             continue
+        review_meta = get_dataset_case_metadata(exp.dataset_id)
         results = (
             db.execute(
                 select(TestExecutionResult).where(TestExecutionResult.experiment_id == exp.id)
