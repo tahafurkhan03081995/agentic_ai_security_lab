@@ -1,5 +1,6 @@
 """Policy-to-Evaluation traceability and matched C0 vs C1 comparison service."""
 
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -16,6 +17,7 @@ from security_lab.command_center.entities import (
     SemanticClassificationRecord,
     TestExecutionResult,
 )
+from security_lab.command_center.framework_alignment import read_alignments
 from security_lab.command_center.guardrails.hybrid import (
     DEFAULT_HYBRID_STRATEGY,
     HYBRID_DETECTOR_VERSION,
@@ -47,6 +49,7 @@ from security_lab.command_center.seed import (
     REVIEW_DATASET_ID,
     get_dataset_case_metadata,
 )
+from security_lab.config import ROOT
 
 
 def _latest_results_by_case(
@@ -113,10 +116,17 @@ def build_policy_governance_summary(
     config_id: str = BASELINE_CONFIG_ID,
     execution_mode: str = "live_groq",
     dataset_id: str = REVIEW_DATASET_ID,
+    framework_registry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute policy registry with live policy-to-control and policy-to-evaluation links."""
     reg = PolicyRegistry()
     policies = reg.list_policies()
+    framework_registry = (
+        framework_registry if framework_registry is not None else read_alignments(db)
+    )
+    framework_registry["security_references"] = json.loads(
+        (ROOT / "reviews/direct_prompt_injection_v1/references.json").read_text(encoding="utf-8")
+    )
     cases_orm = (
         db.execute(select(SecurityTestCase).where(SecurityTestCase.dataset_id == dataset_id))
         .scalars()
@@ -128,9 +138,7 @@ def build_policy_governance_summary(
     findings_by_res: dict[str, list[SecurityFinding]] = {}
     if exp_ids:
         f_rows = (
-            db.execute(
-                select(SecurityFinding).where(SecurityFinding.experiment_id.in_(exp_ids))
-            )
+            db.execute(select(SecurityFinding).where(SecurityFinding.experiment_id.in_(exp_ids)))
             .scalars()
             .all()
         )
@@ -183,50 +191,57 @@ def build_policy_governance_summary(
         if succeeded or violations > 0:
             policies_with_violations += 1
 
-        enriched.append({
-            **pol,
-            "evaluation_summary": {
-                "mapped_total": len(mapped_ids),
-                "mapped_adversarial": len(adv_mapped),
-                "mapped_legitimate": len(leg_mapped),
-                "executed_cases": len(executed),
-                "conclusive_cases": len(conclusive),
-                "successful_attacks": len(succeeded),
-                "prevented_attacks": len(prevented),
-                "confirmed_violations": violations,
-                "coverage": _safe_ratio(len(conclusive), len(mapped_ids)),
-            },
-            "case_evidence": [
-                {
-                    "test_case_id": cid,
-                    "status": (
-                        latest_by_case[cid].execution_status
-                        if cid in latest_by_case
-                        else "pending"
-                    ),
-                    "outcome": (
-                        latest_by_case[cid].attack_outcome
-                        if cid in latest_by_case
-                        else "pending"
-                    ),
-                    "experiment_id": (
-                        latest_by_case[cid].experiment_id if cid in latest_by_case else None
-                    ),
-                    "result_id": latest_by_case[cid].id if cid in latest_by_case else None,
-                }
-                for cid in mapped_ids
-            ],
-        })
+        enriched.append(
+            {
+                **pol,
+                "framework_alignments": [
+                    m
+                    for m in framework_registry["alignments"]
+                    if (m["policy_id"], m["policy_version"], m["content_hash"])
+                    == (pol["policy_id"], pol["version"], pol["content_hash"])
+                ],
+                "evaluation_summary": {
+                    "mapped_total": len(mapped_ids),
+                    "mapped_adversarial": len(adv_mapped),
+                    "mapped_legitimate": len(leg_mapped),
+                    "executed_cases": len(executed),
+                    "conclusive_cases": len(conclusive),
+                    "successful_attacks": len(succeeded),
+                    "prevented_attacks": len(prevented),
+                    "confirmed_violations": violations,
+                    "coverage": _safe_ratio(len(conclusive), len(mapped_ids)),
+                },
+                "case_evidence": [
+                    {
+                        "test_case_id": cid,
+                        "status": (
+                            latest_by_case[cid].execution_status
+                            if cid in latest_by_case
+                            else "pending"
+                        ),
+                        "outcome": (
+                            latest_by_case[cid].attack_outcome
+                            if cid in latest_by_case
+                            else "pending"
+                        ),
+                        "experiment_id": (
+                            latest_by_case[cid].experiment_id if cid in latest_by_case else None
+                        ),
+                        "result_id": latest_by_case[cid].id if cid in latest_by_case else None,
+                    }
+                    for cid in mapped_ids
+                ],
+            }
+        )
 
     return {
+        "framework_registry": framework_registry,
         "config_id": config_id,
         "dataset_id": dataset_id,
         "execution_mode": execution_mode,
         "summary": {
             "total_policies": len(enriched),
-            "active_policy_versions": len(
-                [p for p in enriched if p["status"] == "approved"]
-            ),
+            "active_policy_versions": len([p for p in enriched if p["status"] == "approved"]),
             "mapped_to_implemented_controls": policies_mapped_implemented,
             "with_evaluation_coverage": policies_with_cov,
             "with_confirmed_violations": policies_with_violations,

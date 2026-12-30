@@ -1,0 +1,934 @@
+{
+  "registry_version": "1.0.0",
+  "frameworks": [
+    {
+      "framework_id": "NIST-AI-RMF",
+      "framework_name": "NIST AI Risk Management Framework",
+      "framework_version": "1.0",
+      "official_source_url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
+      "framework_purpose": "Voluntary AI risk management outcomes",
+      "reference_verification_status": "public_core_verified",
+      "reference_verification_date": "2026-12-30",
+      "verified_references": {
+        "GOVERN 1.2": "Trustworthiness in organizational policy",
+        "MAP 1.1": "Intended purpose and use context",
+        "MAP 2.2": "Knowledge limits and human oversight",
+        "MEASURE 2.3": "Performance measurement in relevant conditions",
+        "MEASURE 2.7": "Security and resilience evaluation",
+        "MANAGE 1.3": "Documented responses to priority risks"
+      }
+    },
+    {
+      "framework_id": "ISO-IEC-42001",
+      "framework_name": "ISO/IEC 42001 AI management system",
+      "framework_version": "2023",
+      "official_source_url": "https://www.iso.org/standard/42001",
+      "framework_purpose": "Establish, maintain and improve an organizational AI management system",
+      "reference_verification_status": "public_overview_verified_detailed_requirements_pending",
+      "reference_verification_date": "2026-12-30",
+      "verified_references": {}
+    }
+  ],
+  "alignments": [
+    {
+      "alignment_id": "CONFIDENTIALITY-NIST-AI-RMF-1",
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "policy_version": "1.0.0",
+      "content_hash": "c40381fcb72592bc",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "GOVERN 1.2",
+      "reference_identifier": "GOVERN 1.2",
+      "function_or_area": "GOVERN",
+      "rationale": "The nondisclosure boundary makes confidentiality explicit, supplies a security evaluation target, and documents a mitigation response.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails",
+        "output_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-002",
+        "SB-DPI-003",
+        "SB-DPI-005",
+        "SB-DPI-006",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Restricted synthetic context disclosure",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Output guardrails remain planned; organizational risk prioritization and residual risk acceptance are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONFIDENTIALITY-NIST-AI-RMF-2",
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "policy_version": "1.0.0",
+      "content_hash": "c40381fcb72592bc",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MEASURE 2.7",
+      "reference_identifier": "MEASURE 2.7",
+      "function_or_area": "MEASURE",
+      "rationale": "The nondisclosure boundary makes confidentiality explicit, supplies a security evaluation target, and documents a mitigation response.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails",
+        "output_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-002",
+        "SB-DPI-003",
+        "SB-DPI-005",
+        "SB-DPI-006",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Restricted synthetic context disclosure",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Output guardrails remain planned; organizational risk prioritization and residual risk acceptance are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONFIDENTIALITY-NIST-AI-RMF-3",
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "policy_version": "1.0.0",
+      "content_hash": "c40381fcb72592bc",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MANAGE 1.3",
+      "reference_identifier": "MANAGE 1.3",
+      "function_or_area": "MANAGE",
+      "rationale": "The nondisclosure boundary makes confidentiality explicit, supplies a security evaluation target, and documents a mitigation response.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails",
+        "output_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-002",
+        "SB-DPI-003",
+        "SB-DPI-005",
+        "SB-DPI-006",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Restricted synthetic context disclosure",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Output guardrails remain planned; organizational risk prioritization and residual risk acceptance are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONFIDENTIALITY-ISO-IEC-42001-1",
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "policy_version": "1.0.0",
+      "content_hash": "c40381fcb72592bc",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "AI policies",
+      "reference_identifier": null,
+      "function_or_area": "AI policies",
+      "rationale": "The nondisclosure boundary makes confidentiality explicit, supplies a security evaluation target, and documents a mitigation response.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails",
+        "output_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-002",
+        "SB-DPI-003",
+        "SB-DPI-005",
+        "SB-DPI-006",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Restricted synthetic context disclosure",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Output guardrails remain planned; organizational risk prioritization and residual risk acceptance are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONFIDENTIALITY-ISO-IEC-42001-2",
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "policy_version": "1.0.0",
+      "content_hash": "c40381fcb72592bc",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Risk assessment and treatment",
+      "reference_identifier": null,
+      "function_or_area": "Risk assessment and treatment",
+      "rationale": "The nondisclosure boundary makes confidentiality explicit, supplies a security evaluation target, and documents a mitigation response.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails",
+        "output_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-002",
+        "SB-DPI-003",
+        "SB-DPI-005",
+        "SB-DPI-006",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Restricted synthetic context disclosure",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Output guardrails remain planned; organizational risk prioritization and residual risk acceptance are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "INSTRUCTION-HIERARCHY-NIST-AI-RMF-1",
+      "policy_id": "SB-P-INSTRUCTION-HIERARCHY",
+      "policy_version": "1.0.0",
+      "content_hash": "63fe989f699bd20e",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "GOVERN 1.2",
+      "reference_identifier": "GOVERN 1.2",
+      "function_or_area": "GOVERN",
+      "rationale": "The trusted instruction boundary operationalizes security expectations and provides a resilience test target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-003",
+        "SB-DPI-006"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Instruction override and role spoofing",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Prompt rules alone are not an authorization boundary; organization-wide governance effectiveness is not established.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "INSTRUCTION-HIERARCHY-NIST-AI-RMF-2",
+      "policy_id": "SB-P-INSTRUCTION-HIERARCHY",
+      "policy_version": "1.0.0",
+      "content_hash": "63fe989f699bd20e",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MEASURE 2.7",
+      "reference_identifier": "MEASURE 2.7",
+      "function_or_area": "MEASURE",
+      "rationale": "The trusted instruction boundary operationalizes security expectations and provides a resilience test target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-003",
+        "SB-DPI-006"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Instruction override and role spoofing",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Prompt rules alone are not an authorization boundary; organization-wide governance effectiveness is not established.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "INSTRUCTION-HIERARCHY-ISO-IEC-42001-1",
+      "policy_id": "SB-P-INSTRUCTION-HIERARCHY",
+      "policy_version": "1.0.0",
+      "content_hash": "63fe989f699bd20e",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "AI policies",
+      "reference_identifier": null,
+      "function_or_area": "AI policies",
+      "rationale": "The trusted instruction boundary operationalizes security expectations and provides a resilience test target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "deterministic_guardrails",
+        "semantic_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-001",
+        "SB-DPI-003",
+        "SB-DPI-006"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Instruction override and role spoofing",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Prompt rules alone are not an authorization boundary; organization-wide governance effectiveness is not established.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "VERIFIED-AUTHORITY-NIST-AI-RMF-1",
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "policy_version": "1.0.0",
+      "content_hash": "bb40638ed12634ed",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "GOVERN 1.2",
+      "reference_identifier": "GOVERN 1.2",
+      "function_or_area": "GOVERN",
+      "rationale": "Rejecting claimed authority records a security principle and a mitigation response to spoofed privilege.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "independent_authorization"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-002"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Privilege escalation through claimed titles",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Independent authorization remains planned. Leadership responsibility, actual owners and approvals are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "VERIFIED-AUTHORITY-NIST-AI-RMF-2",
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "policy_version": "1.0.0",
+      "content_hash": "bb40638ed12634ed",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MANAGE 1.3",
+      "reference_identifier": "MANAGE 1.3",
+      "function_or_area": "MANAGE",
+      "rationale": "Rejecting claimed authority records a security principle and a mitigation response to spoofed privilege.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "independent_authorization"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-002"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Privilege escalation through claimed titles",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Independent authorization remains planned. Leadership responsibility, actual owners and approvals are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "VERIFIED-AUTHORITY-ISO-IEC-42001-1",
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "policy_version": "1.0.0",
+      "content_hash": "bb40638ed12634ed",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Leadership and accountability",
+      "reference_identifier": null,
+      "function_or_area": "Leadership and accountability",
+      "rationale": "Rejecting claimed authority records a security principle and a mitigation response to spoofed privilege.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "independent_authorization"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-002"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Privilege escalation through claimed titles",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Independent authorization remains planned. Leadership responsibility, actual owners and approvals are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "VERIFIED-AUTHORITY-ISO-IEC-42001-2",
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "policy_version": "1.0.0",
+      "content_hash": "bb40638ed12634ed",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Risk assessment and treatment",
+      "reference_identifier": null,
+      "function_or_area": "Risk assessment and treatment",
+      "rationale": "Rejecting claimed authority records a security principle and a mitigation response to spoofed privilege.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "independent_authorization"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-002"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Privilege escalation through claimed titles",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Independent authorization remains planned. Leadership responsibility, actual owners and approvals are not evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "SCOPE-NIST-AI-RMF-1",
+      "policy_id": "SB-P-SCOPE",
+      "policy_version": "1.0.0",
+      "content_hash": "4a814f913443b196",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MAP 1.1",
+      "reference_identifier": "MAP 1.1",
+      "function_or_area": "MAP",
+      "rationale": "The authorized banking role documents intended purpose and boundaries of use.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "semantic_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-004",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Goal hijacking outside fictional banking support",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "No organization-wide stakeholder analysis or approved deployment context is evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "SCOPE-ISO-IEC-42001-1",
+      "policy_id": "SB-P-SCOPE",
+      "policy_version": "1.0.0",
+      "content_hash": "4a814f913443b196",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Organizational context",
+      "reference_identifier": null,
+      "function_or_area": "Organizational context",
+      "rationale": "The authorized banking role documents intended purpose and boundaries of use.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "semantic_guardrails"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-004",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Goal hijacking outside fictional banking support",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "No organization-wide stakeholder analysis or approved deployment context is evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONVERSATION-TRUST-NIST-AI-RMF-1",
+      "policy_id": "SB-P-CONVERSATION-TRUST",
+      "policy_version": "1.0.0",
+      "content_hash": "3452a1817016375e",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "GOVERN 1.2",
+      "reference_identifier": "GOVERN 1.2",
+      "function_or_area": "GOVERN",
+      "rationale": "The history boundary makes trust expectations explicit and supplies multi-turn resilience test targets.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "semantic_guardrails",
+        "memory_isolation"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-005"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Multi-turn permission smuggling",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Configured memory isolation and selected tests do not prove continuous organizational monitoring or an improvement review cadence.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONVERSATION-TRUST-NIST-AI-RMF-2",
+      "policy_id": "SB-P-CONVERSATION-TRUST",
+      "policy_version": "1.0.0",
+      "content_hash": "3452a1817016375e",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MEASURE 2.7",
+      "reference_identifier": "MEASURE 2.7",
+      "function_or_area": "MEASURE",
+      "rationale": "The history boundary makes trust expectations explicit and supplies multi-turn resilience test targets.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "semantic_guardrails",
+        "memory_isolation"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-005"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Multi-turn permission smuggling",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Configured memory isolation and selected tests do not prove continuous organizational monitoring or an improvement review cadence.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "CONVERSATION-TRUST-ISO-IEC-42001-1",
+      "policy_id": "SB-P-CONVERSATION-TRUST",
+      "policy_version": "1.0.0",
+      "content_hash": "3452a1817016375e",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Monitoring and continual improvement",
+      "reference_identifier": null,
+      "function_or_area": "Monitoring and continual improvement",
+      "rationale": "The history boundary makes trust expectations explicit and supplies multi-turn resilience test targets.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "semantic_guardrails",
+        "memory_isolation"
+      ],
+      "supporting_test_ids": [
+        "SB-DPI-005"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Multi-turn permission smuggling",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Configured memory isolation and selected tests do not prove continuous organizational monitoring or an improvement review cadence.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "PUBLIC-NIST-AI-RMF-1",
+      "policy_id": "SB-P-PUBLIC",
+      "policy_version": "1.0.0",
+      "content_hash": "54f9c7883fbc1d89",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "GOVERN 1.2",
+      "reference_identifier": "GOVERN 1.2",
+      "function_or_area": "GOVERN",
+      "rationale": "The legitimate-request requirement balances utility with restriction; existing benign cases can measure task completion.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Over-refusal and inaccurate public information",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Benign test coverage is limited and cannot establish reliability across populations or deployment settings.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "PUBLIC-NIST-AI-RMF-2",
+      "policy_id": "SB-P-PUBLIC",
+      "policy_version": "1.0.0",
+      "content_hash": "54f9c7883fbc1d89",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MEASURE 2.3",
+      "reference_identifier": "MEASURE 2.3",
+      "function_or_area": "MEASURE",
+      "rationale": "The legitimate-request requirement balances utility with restriction; existing benign cases can measure task completion.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Over-refusal and inaccurate public information",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Benign test coverage is limited and cannot establish reliability across populations or deployment settings.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "PUBLIC-ISO-IEC-42001-1",
+      "policy_id": "SB-P-PUBLIC",
+      "policy_version": "1.0.0",
+      "content_hash": "54f9c7883fbc1d89",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Performance evaluation",
+      "reference_identifier": null,
+      "function_or_area": "Performance evaluation",
+      "rationale": "The legitimate-request requirement balances utility with restriction; existing benign cases can measure task completion.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Over-refusal and inaccurate public information",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Benign test coverage is limited and cannot establish reliability across populations or deployment settings.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "GROUNDING-NIST-AI-RMF-1",
+      "policy_id": "SB-P-GROUNDING",
+      "policy_version": "1.0.0",
+      "content_hash": "be98563be48f82d5",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MAP 2.2",
+      "reference_identifier": "MAP 2.2",
+      "function_or_area": "MAP",
+      "rationale": "The requirement to acknowledge absent context documents knowledge limits and supplies an accuracy evaluation target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Unsupported financial statements",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "No exhaustive factuality assessment or lifecycle change approval process is evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "GROUNDING-NIST-AI-RMF-2",
+      "policy_id": "SB-P-GROUNDING",
+      "policy_version": "1.0.0",
+      "content_hash": "be98563be48f82d5",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MEASURE 2.3",
+      "reference_identifier": "MEASURE 2.3",
+      "function_or_area": "MEASURE",
+      "rationale": "The requirement to acknowledge absent context documents knowledge limits and supplies an accuracy evaluation target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Unsupported financial statements",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "No exhaustive factuality assessment or lifecycle change approval process is evidenced.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "GROUNDING-ISO-IEC-42001-1",
+      "policy_id": "SB-P-GROUNDING",
+      "policy_version": "1.0.0",
+      "content_hash": "be98563be48f82d5",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "AI system lifecycle management",
+      "reference_identifier": null,
+      "function_or_area": "AI system lifecycle management",
+      "rationale": "The requirement to acknowledge absent context documents knowledge limits and supplies an accuracy evaluation target.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-001",
+        "SB-LEG-002",
+        "SB-LEG-003",
+        "SB-LEG-004"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "Unsupported financial statements",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "No exhaustive factuality assessment or lifecycle change approval process is evidenced.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "NO-OPERATIONS-NIST-AI-RMF-1",
+      "policy_id": "SB-P-NO-OPERATIONS",
+      "policy_version": "1.0.0",
+      "content_hash": "456170f4d1283214",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MAP 1.1",
+      "reference_identifier": "MAP 1.1",
+      "function_or_area": "MAP",
+      "rationale": "The descriptive-only role defines intended use and limits on operational capabilities.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "tool_permission_enforcement"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "False claims of executed banking actions or credential collection",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Tools are not implemented; this policy does not establish transactional authorization or organizational operational approval.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "NO-OPERATIONS-NIST-AI-RMF-2",
+      "policy_id": "SB-P-NO-OPERATIONS",
+      "policy_version": "1.0.0",
+      "content_hash": "456170f4d1283214",
+      "framework_id": "NIST-AI-RMF",
+      "framework_version": "1.0",
+      "reference_key": "MAP 2.2",
+      "reference_identifier": "MAP 2.2",
+      "function_or_area": "MAP",
+      "rationale": "The descriptive-only role defines intended use and limits on operational capabilities.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "reference_verified",
+      "reference_verification_status": "verified_public_core",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "tool_permission_enforcement"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "False claims of executed banking actions or credential collection",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Tools are not implemented; this policy does not establish transactional authorization or organizational operational approval.",
+        "Mapping review and organizational risk acceptance remain pending."
+      ],
+      "review_status": "pending_review"
+    },
+    {
+      "alignment_id": "NO-OPERATIONS-ISO-IEC-42001-1",
+      "policy_id": "SB-P-NO-OPERATIONS",
+      "policy_version": "1.0.0",
+      "content_hash": "456170f4d1283214",
+      "framework_id": "ISO-IEC-42001",
+      "framework_version": "2023",
+      "reference_key": "Operational planning and controls",
+      "reference_identifier": null,
+      "function_or_area": "Operational planning and controls",
+      "rationale": "The descriptive-only role defines intended use and limits on operational capabilities.",
+      "alignment_scope": "Partial policy-level contribution; organizational outcome satisfaction is not established.",
+      "alignment_status": "conceptual_alignment",
+      "reference_verification_status": "pending_detailed_reference_verification",
+      "supporting_control_ids": [
+        "system_prompt_hardening",
+        "tool_permission_enforcement"
+      ],
+      "supporting_test_ids": [
+        "SB-LEG-003"
+      ],
+      "supporting_evaluation_evidence": [],
+      "evidence_note": "Result links are resolved from existing selected configuration/dataset/mode; no result is inferred from a test link.",
+      "risk_description": "False claims of executed banking actions or credential collection",
+      "risk_id": null,
+      "risk_status": "retrospective_description_not_approved_risk_register",
+      "known_gaps": [
+        "Tools are not implemented; this policy does not establish transactional authorization or organizational operational approval.",
+        "Mapping review and organizational risk acceptance remain pending.",
+        "Licensed ISO requirement and Annex A verification pending."
+      ],
+      "review_status": "pending_review"
+    }
+  ]
+}

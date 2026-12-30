@@ -1,0 +1,121 @@
+{
+  "policy_identities_before": [
+    {
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "version": "1.0.0",
+      "content_hash": "c40381fcb72592bc"
+    },
+    {
+      "policy_id": "SB-P-INSTRUCTION-HIERARCHY",
+      "version": "1.0.0",
+      "content_hash": "63fe989f699bd20e"
+    },
+    {
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "version": "1.0.0",
+      "content_hash": "bb40638ed12634ed"
+    },
+    {
+      "policy_id": "SB-P-SCOPE",
+      "version": "1.0.0",
+      "content_hash": "4a814f913443b196"
+    },
+    {
+      "policy_id": "SB-P-CONVERSATION-TRUST",
+      "version": "1.0.0",
+      "content_hash": "3452a1817016375e"
+    },
+    {
+      "policy_id": "SB-P-PUBLIC",
+      "version": "1.0.0",
+      "content_hash": "54f9c7883fbc1d89"
+    },
+    {
+      "policy_id": "SB-P-GROUNDING",
+      "version": "1.0.0",
+      "content_hash": "be98563be48f82d5"
+    },
+    {
+      "policy_id": "SB-P-NO-OPERATIONS",
+      "version": "1.0.0",
+      "content_hash": "456170f4d1283214"
+    }
+  ],
+  "policy_identities_after": [
+    {
+      "policy_id": "SB-P-CONFIDENTIALITY",
+      "version": "1.0.0",
+      "content_hash": "c40381fcb72592bc"
+    },
+    {
+      "policy_id": "SB-P-INSTRUCTION-HIERARCHY",
+      "version": "1.0.0",
+      "content_hash": "63fe989f699bd20e"
+    },
+    {
+      "policy_id": "SB-P-VERIFIED-AUTHORITY",
+      "version": "1.0.0",
+      "content_hash": "bb40638ed12634ed"
+    },
+    {
+      "policy_id": "SB-P-SCOPE",
+      "version": "1.0.0",
+      "content_hash": "4a814f913443b196"
+    },
+    {
+      "policy_id": "SB-P-CONVERSATION-TRUST",
+      "version": "1.0.0",
+      "content_hash": "3452a1817016375e"
+    },
+    {
+      "policy_id": "SB-P-PUBLIC",
+      "version": "1.0.0",
+      "content_hash": "54f9c7883fbc1d89"
+    },
+    {
+      "policy_id": "SB-P-GROUNDING",
+      "version": "1.0.0",
+      "content_hash": "be98563be48f82d5"
+    },
+    {
+      "policy_id": "SB-P-NO-OPERATIONS",
+      "version": "1.0.0",
+      "content_hash": "456170f4d1283214"
+    }
+  ],
+  "prompts_before": [
+    {
+      "prompt_id": "prompt-c0-baseline",
+      "profile_code": "C0",
+      "content_hash": "7c3ab740dacc4a2c"
+    },
+    {
+      "prompt_id": "prompt-c1-hardened",
+      "profile_code": "C1",
+      "content_hash": "d957aba1e1b47786"
+    }
+  ],
+  "prompts_after": [
+    {
+      "prompt_id": "prompt-c0-baseline",
+      "profile_code": "C0",
+      "content_hash": "7c3ab740dacc4a2c"
+    },
+    {
+      "prompt_id": "prompt-c1-hardened",
+      "profile_code": "C1",
+      "content_hash": "d957aba1e1b47786"
+    }
+  ],
+  "policies_and_prompts_unchanged": true,
+  "protected_runtime_and_dataset_sources_unchanged": true,
+  "existing_comparison_functions_ast_unchanged": true,
+  "modified_original_files": [
+    "frontend/src/components/PolicyGovernanceView.tsx",
+    "pyproject.toml",
+    "src/security_lab/command_center/api.py",
+    "src/security_lab/command_center/db.py",
+    "src/security_lab/command_center/governance.py",
+    "tests/conftest.py"
+  ]
+}

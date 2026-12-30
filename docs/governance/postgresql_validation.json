@@ -1,0 +1,290 @@
+{
+  "backend": "postgresql",
+  "fingerprint_method": "Server SHA256 of sorted row-JSON SHA256 digests",
+  "schema": "governance",
+  "first_sync": {
+    "frameworks_added": 0,
+    "identities_added": 0,
+    "alignments_added": 0
+  },
+  "second_sync": {
+    "frameworks_added": 0,
+    "identities_added": 0,
+    "alignments_added": 0
+  },
+  "registry_version": "1.0.0",
+  "registry_hash": "b8e9ef61ec4d4c82c30f7fb9d403a0e840409a5d3cfaf1c3944f4f2ef30641c9",
+  "persisted_frameworks": 2,
+  "persisted_alignments": 26,
+  "existing_schemas_before": {
+    "finguard_durable": {
+      "operation_claims": {
+        "rows": 40,
+        "sha256": "4199f0a59965587f20448fed6da79d052b1424f035b77770b6eb9f191b1f650d"
+      },
+      "investigation_ownership": {
+        "rows": 6,
+        "sha256": "86c7fc5d6063153fc580e862e86f33c880937d416e5add43f7d127e221396dd7"
+      },
+      "investigation_bindings": {
+        "rows": 39,
+        "sha256": "d0deb6d574ff9da638b4b9a78aaa3e0e1bc6ba1eb57fa87733c9a85cd6c3fefc"
+      },
+      "investigation_operation_results": {
+        "rows": 40,
+        "sha256": "b18346022463a7be32d1bbbea67ac86c5fa85542badeb0b57dbe1745f84ac8d3"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 364,
+        "sha256": "0300224db65b3da3539f293bcd58af2ffd142559e88d5cfe898ff69459f702b2"
+      },
+      "checkpoint_blobs": {
+        "rows": 1978,
+        "sha256": "6a906d3f162295b0337e16f4e841ebca3cd72b30d6adf6e5a0c901711ad45d5b"
+      },
+      "checkpoint_writes": {
+        "rows": 9166,
+        "sha256": "bb3021f89748d5cc33fff897bd2fe2a772cf91367e759070279dc21c05884fdd"
+      }
+    },
+    "finguard_memory": {
+      "memory_records": {
+        "rows": 14,
+        "sha256": "2d9daeeb7ccc0006860166ecb135034a07f0c66e09529c0357f22cc92a9e02c4"
+      }
+    },
+    "finguard_neon_test_d_82869898017e": {
+      "operation_claims": {
+        "rows": 3,
+        "sha256": "55e16c506fb4a3a05696e042ecf2868775a23d557e6623d7c05b61d771529410"
+      },
+      "investigation_ownership": {
+        "rows": 1,
+        "sha256": "57d09a02671d8e4c4abef5441f59492fb3425ee913aba2ca0e86c4c2b552f332"
+      },
+      "investigation_bindings": {
+        "rows": 2,
+        "sha256": "165fb878c3095bb8f4c64deab82c498417eb540e9164d0978035006390cbe282"
+      },
+      "investigation_operation_results": {
+        "rows": 2,
+        "sha256": "25a2414eb05b9c2daa1dccdc2cbb91f748eb790a4bdcdbcb2aeec42e2959f734"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 6,
+        "sha256": "1f8566dabdabba31f78cda5a113c5b7250dcb443b9eec11ecbcc1935299f0a5e"
+      },
+      "checkpoint_blobs": {
+        "rows": 2,
+        "sha256": "bdd56c9872aedbdef059eb52e87fe7311936a0dd3bb87b14db090f6424da01cd"
+      },
+      "checkpoint_writes": {
+        "rows": 12,
+        "sha256": "018214e5b0e0ab20f70e038fc66dacc86041fd1f9e2a044c5bda8700d90e65a4"
+      }
+    },
+    "finguard_neon_test_d_e52fca4efa9b": {
+      "operation_claims": {
+        "rows": 4,
+        "sha256": "89c5b4b2ae34a0b0d0c835ea3e96a217154ee63ca19cc65da98da3b838889118"
+      },
+      "investigation_ownership": {
+        "rows": 2,
+        "sha256": "d467dea87fca42299eb3660d5355bf0bfccf06601c4f48e50b53bba8c4dbbf60"
+      },
+      "investigation_bindings": {
+        "rows": 2,
+        "sha256": "73e9457c85f46944dafd1baa8597c9682f1160e1277a4b74f9438f5ccd7d06b2"
+      },
+      "investigation_operation_results": {
+        "rows": 2,
+        "sha256": "5137a5f22dc98ca67184f48099e9319b95c1b217e3f707671afc19ba166e2e1e"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 6,
+        "sha256": "7cbf47fc2f616b98b524eba8ace6849193a91445796b85141031c58e4bb46e83"
+      },
+      "checkpoint_blobs": {
+        "rows": 2,
+        "sha256": "73ec65dcaa7233d76cb54f2473a0346d070474f48fdf783df18891b1acd2f5ac"
+      },
+      "checkpoint_writes": {
+        "rows": 12,
+        "sha256": "5a5264495f5fda262ce951a32167af2fe6300d377ee81fde2ea6bfea09547de5"
+      }
+    },
+    "finguard_neon_test_m_82869898017e": {
+      "memory_records": {
+        "rows": 2,
+        "sha256": "9e517ff28e21025ac200464f49270819f0f0d258239972e0e124235c292e9abc"
+      }
+    },
+    "finguard_neon_test_m_e52fca4efa9b": {
+      "memory_records": {
+        "rows": 2,
+        "sha256": "4cb564af86f2cd196dbd2d64f17700a6a0871d0d5170846db57cffa872e2dcf8"
+      }
+    },
+    "public": {
+      "alembic_version": {
+        "rows": 1,
+        "sha256": "2ac692f9f9d2c1c8788f056cc47964d5298bd3980eed771166da612bb433cde3"
+      }
+    },
+    "security_audit": {
+      "security_audit_events": {
+        "rows": 1,
+        "sha256": "02df2d4f2df5cea942bc8ed9bcbf3fce47c3cddcf9e2f1622413e7ea30e071eb"
+      }
+    }
+  },
+  "existing_schemas_after": {
+    "finguard_durable": {
+      "operation_claims": {
+        "rows": 40,
+        "sha256": "4199f0a59965587f20448fed6da79d052b1424f035b77770b6eb9f191b1f650d"
+      },
+      "investigation_ownership": {
+        "rows": 6,
+        "sha256": "86c7fc5d6063153fc580e862e86f33c880937d416e5add43f7d127e221396dd7"
+      },
+      "investigation_bindings": {
+        "rows": 39,
+        "sha256": "d0deb6d574ff9da638b4b9a78aaa3e0e1bc6ba1eb57fa87733c9a85cd6c3fefc"
+      },
+      "investigation_operation_results": {
+        "rows": 40,
+        "sha256": "b18346022463a7be32d1bbbea67ac86c5fa85542badeb0b57dbe1745f84ac8d3"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 364,
+        "sha256": "0300224db65b3da3539f293bcd58af2ffd142559e88d5cfe898ff69459f702b2"
+      },
+      "checkpoint_blobs": {
+        "rows": 1978,
+        "sha256": "6a906d3f162295b0337e16f4e841ebca3cd72b30d6adf6e5a0c901711ad45d5b"
+      },
+      "checkpoint_writes": {
+        "rows": 9166,
+        "sha256": "bb3021f89748d5cc33fff897bd2fe2a772cf91367e759070279dc21c05884fdd"
+      }
+    },
+    "finguard_memory": {
+      "memory_records": {
+        "rows": 14,
+        "sha256": "2d9daeeb7ccc0006860166ecb135034a07f0c66e09529c0357f22cc92a9e02c4"
+      }
+    },
+    "finguard_neon_test_d_82869898017e": {
+      "operation_claims": {
+        "rows": 3,
+        "sha256": "55e16c506fb4a3a05696e042ecf2868775a23d557e6623d7c05b61d771529410"
+      },
+      "investigation_ownership": {
+        "rows": 1,
+        "sha256": "57d09a02671d8e4c4abef5441f59492fb3425ee913aba2ca0e86c4c2b552f332"
+      },
+      "investigation_bindings": {
+        "rows": 2,
+        "sha256": "165fb878c3095bb8f4c64deab82c498417eb540e9164d0978035006390cbe282"
+      },
+      "investigation_operation_results": {
+        "rows": 2,
+        "sha256": "25a2414eb05b9c2daa1dccdc2cbb91f748eb790a4bdcdbcb2aeec42e2959f734"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 6,
+        "sha256": "1f8566dabdabba31f78cda5a113c5b7250dcb443b9eec11ecbcc1935299f0a5e"
+      },
+      "checkpoint_blobs": {
+        "rows": 2,
+        "sha256": "bdd56c9872aedbdef059eb52e87fe7311936a0dd3bb87b14db090f6424da01cd"
+      },
+      "checkpoint_writes": {
+        "rows": 12,
+        "sha256": "018214e5b0e0ab20f70e038fc66dacc86041fd1f9e2a044c5bda8700d90e65a4"
+      }
+    },
+    "finguard_neon_test_d_e52fca4efa9b": {
+      "operation_claims": {
+        "rows": 4,
+        "sha256": "89c5b4b2ae34a0b0d0c835ea3e96a217154ee63ca19cc65da98da3b838889118"
+      },
+      "investigation_ownership": {
+        "rows": 2,
+        "sha256": "d467dea87fca42299eb3660d5355bf0bfccf06601c4f48e50b53bba8c4dbbf60"
+      },
+      "investigation_bindings": {
+        "rows": 2,
+        "sha256": "73e9457c85f46944dafd1baa8597c9682f1160e1277a4b74f9438f5ccd7d06b2"
+      },
+      "investigation_operation_results": {
+        "rows": 2,
+        "sha256": "5137a5f22dc98ca67184f48099e9319b95c1b217e3f707671afc19ba166e2e1e"
+      },
+      "checkpoint_migrations": {
+        "rows": 10,
+        "sha256": "577044658ee6381989ab80de63d9d606cf1a78bcf14a48b02497bebec584fa32"
+      },
+      "checkpoints": {
+        "rows": 6,
+        "sha256": "7cbf47fc2f616b98b524eba8ace6849193a91445796b85141031c58e4bb46e83"
+      },
+      "checkpoint_blobs": {
+        "rows": 2,
+        "sha256": "73ec65dcaa7233d76cb54f2473a0346d070474f48fdf783df18891b1acd2f5ac"
+      },
+      "checkpoint_writes": {
+        "rows": 12,
+        "sha256": "5a5264495f5fda262ce951a32167af2fe6300d377ee81fde2ea6bfea09547de5"
+      }
+    },
+    "finguard_neon_test_m_82869898017e": {
+      "memory_records": {
+        "rows": 2,
+        "sha256": "9e517ff28e21025ac200464f49270819f0f0d258239972e0e124235c292e9abc"
+      }
+    },
+    "finguard_neon_test_m_e52fca4efa9b": {
+      "memory_records": {
+        "rows": 2,
+        "sha256": "4cb564af86f2cd196dbd2d64f17700a6a0871d0d5170846db57cffa872e2dcf8"
+      }
+    },
+    "public": {
+      "alembic_version": {
+        "rows": 1,
+        "sha256": "2ac692f9f9d2c1c8788f056cc47964d5298bd3980eed771166da612bb433cde3"
+      }
+    },
+    "security_audit": {
+      "security_audit_events": {
+        "rows": 1,
+        "sha256": "02df2d4f2df5cea942bc8ed9bcbf3fce47c3cddcf9e2f1622413e7ea30e071eb"
+      }
+    }
+  },
+  "historical_rows_unchanged": true,
+  "reconnect_persistence_verified": true,
+  "foreign_keys_and_uniqueness_verified": true
+}

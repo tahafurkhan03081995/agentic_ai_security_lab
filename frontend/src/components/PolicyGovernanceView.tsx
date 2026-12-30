@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FrameworkAlignmentOverview, PolicyFrameworkMappings } from './FrameworkAlignment';
 import { formatPctSmart } from './SecurityAnalytics';
 
 export function PolicyGovernanceView({
@@ -92,6 +93,8 @@ export function PolicyGovernanceView({
         <Kpi label="Awaiting Eval" value={s.awaiting_evaluation} tone="amber" />
       </div>
 
+      <FrameworkAlignmentOverview registry={data.framework_registry} policies={policies} onSelect={setSelectedId} />
+
       {/* Registry + Detail Drill-Down */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-5 rounded-lg border border-slate-800 bg-[#111827] overflow-hidden">
@@ -153,6 +156,7 @@ export function PolicyGovernanceView({
                 </span>
               </div>
 
+              <PolicyFrameworkMappings policy={selected} />
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
                   Policy Requirements
@@ -258,7 +262,7 @@ export function PolicyGovernanceView({
       {/* Future Governance Capabilities */}
       <div className="rounded-lg border border-dashed border-slate-700 bg-[#0f172a] p-3.5 text-[11px] text-slate-400">
         <strong className="text-slate-200">Future Governance Capabilities (Planned):</strong> Policy approval workflows,
-        Risk Register, Policy Ownership, Risk Acceptance, Exception Management, NIST AI RMF & ISO/IEC 42001 assessments,
+        Risk Register, Policy Ownership, Risk Acceptance, Exception Management, organizational NIST AI RMF & ISO/IEC 42001 assessments,
         and PDP / PEP / PIP architecture. No compliance certification is claimed.
       </div>
     </div>

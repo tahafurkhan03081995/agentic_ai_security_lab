@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-30",
+  "timezone": "Asia/Calcutta",
+  "baseline": {
+    "pytest_passed": 103,
+    "pytest_warnings": 4,
+    "ruff": "passed"
+  },
+  "final": {
+    "pytest_passed": 127,
+    "pytest_warnings": 4,
+    "focused_governance_tests_passed": 24,
+    "ruff": "passed",
+    "frontend_production_build": "passed",
+    "frontend_build_warning": "Existing large bundle warning; approximately 999 KB main chunk",
+    "governance_react_render_checks": "passed: four NIST groups, eight policies, ISO conceptual, missing evidence and pending review",
+    "interactive_browser_validation": "not performed",
+    "live_llm_experiments": 0
+  },
+  "preservation_report": "preservation_verification.json",
+  "postgresql_report": "postgresql_validation.json",
+  "approved_restoration_report": "public_schema_restoration.json",
+  "api_persistence_report": "api_persistence_validation.json",
+  "mapping_review": "pending_human_review",
+  "iso_detailed_reference_verification": "pending_licensed_material"
+}

@@ -1,0 +1,32 @@
+{
+  "backend": "postgresql",
+  "schema": "governance",
+  "first_sync": {
+    "frameworks_added": 2,
+    "identities_added": 8,
+    "alignments_added": 26
+  },
+  "second_sync": {
+    "frameworks_added": 0,
+    "identities_added": 0,
+    "alignments_added": 0
+  },
+  "registry_version": "1.0.0",
+  "registry_hash": "b8e9ef61ec4d4c82c30f7fb9d403a0e840409a5d3cfaf1c3944f4f2ef30641c9",
+  "persisted_frameworks": 2,
+  "persisted_alignments": 26,
+  "existing_public_tables_before": {
+    "alembic_version": {
+      "rows": 1,
+      "sha256": "58648156b3ccc506ad9127f019dc71b34148d231a4f868ac6a4c121b2e1e90d7"
+    }
+  },
+  "existing_public_tables_after": {
+    "alembic_version": {
+      "rows": 1,
+      "sha256": "58648156b3ccc506ad9127f019dc71b34148d231a4f868ac6a4c121b2e1e90d7"
+    }
+  },
+  "historical_rows_unchanged": true,
+  "reconnect_persistence_verified": true
+}

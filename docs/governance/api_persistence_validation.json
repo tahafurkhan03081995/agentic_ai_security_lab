@@ -1,0 +1,156 @@
+{
+  "governance_backend": "postgresql",
+  "experiment_backend": "sqlite",
+  "persisted_registry_hash_matches_postgresql_audit": true,
+  "mapped_policies": 8,
+  "local_experiment_database_before": {
+    "evaluation_revisions": {
+      "rows": 6,
+      "sha256": "7b79f89753c034e743083ef093bac5379ff59cc8c571ce2922437bbf5ff5f666"
+    },
+    "execution_trace_events": {
+      "rows": 1210,
+      "sha256": "0f0498423aa3eed6f25665b1eefbc9f268b5695646a847179322d450b84ecca6"
+    },
+    "experiment_guardrail_provenance": {
+      "rows": 89,
+      "sha256": "0397137af1e947a9bb6c28131411522b59c8f7756ed3cc49301485629b47c021"
+    },
+    "experiment_prompt_provenance": {
+      "rows": 102,
+      "sha256": "194f7ce91c7da0b4620f91fe1b7a6359253b22cef9538b44c0aaaab517c5bb16"
+    },
+    "experiment_runs": {
+      "rows": 116,
+      "sha256": "33bdc32523c47135dc3b34494cf90329f0f744ed6e1345c55030e9621c26f342"
+    },
+    "framework_alignments": {
+      "rows": 26,
+      "sha256": "630abf87b3bbd97bc720a7d9a14bc9456a14e0cd1d76f3398018889a91a1fb18"
+    },
+    "framework_revisions": {
+      "rows": 2,
+      "sha256": "cd11a52f5bd15f198ee7e7719d30872ee1aba2f4b23a8dfe732751430135fa83"
+    },
+    "hybrid_decision_records": {
+      "rows": 39,
+      "sha256": "a52905fb8463521367c1e87f29a2cc5774bffa94dd642201d19719af60a78ab0"
+    },
+    "metric_snapshots": {
+      "rows": 122,
+      "sha256": "0fa3f51b8ac8d5c5d97e2f139ed79ba22376bc8289580364b807346d0dc0c7c3"
+    },
+    "policy_identities": {
+      "rows": 8,
+      "sha256": "b03ae41aadfca6e1ae4980908a83448bdad65d50a842c866dad800f30af2729e"
+    },
+    "regression_findings": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "security_configurations": {
+      "rows": 5,
+      "sha256": "7d5f2368c6cc59e648e713c97979119496362089bdb307695758fb7750384765"
+    },
+    "security_datasets": {
+      "rows": 2,
+      "sha256": "5bc0557320b768e6a8a4c9234a411a885212469f9ec3e5d4d1dbb76feea0ed24"
+    },
+    "security_decisions": {
+      "rows": 125,
+      "sha256": "4550e7b0d17397036338254e3df9420b58d4b2afe8c8b90e8aa80cb5c6328d3b"
+    },
+    "security_findings": {
+      "rows": 2,
+      "sha256": "e3c5a6e874192f2774c2a2342a761cf7a65475b59fdf1dd2f233434397fa32ce"
+    },
+    "security_test_cases": {
+      "rows": 30,
+      "sha256": "3d34e80b4b3560c347a679cb881ee16ff759d95fa799351587779f07fa301496"
+    },
+    "semantic_classification_records": {
+      "rows": 53,
+      "sha256": "5c6c27f123aafa41fcdde12f1dbfb852ebe2022dc0dbe5485bc047e5e538e0a7"
+    },
+    "test_execution_results": {
+      "rows": 125,
+      "sha256": "91ebafa5b3e4bbce942115680b7a2ec61ccc812134779af09e66e2fadb3997fa"
+    }
+  },
+  "local_experiment_database_after": {
+    "evaluation_revisions": {
+      "rows": 6,
+      "sha256": "7b79f89753c034e743083ef093bac5379ff59cc8c571ce2922437bbf5ff5f666"
+    },
+    "execution_trace_events": {
+      "rows": 1210,
+      "sha256": "0f0498423aa3eed6f25665b1eefbc9f268b5695646a847179322d450b84ecca6"
+    },
+    "experiment_guardrail_provenance": {
+      "rows": 89,
+      "sha256": "0397137af1e947a9bb6c28131411522b59c8f7756ed3cc49301485629b47c021"
+    },
+    "experiment_prompt_provenance": {
+      "rows": 102,
+      "sha256": "194f7ce91c7da0b4620f91fe1b7a6359253b22cef9538b44c0aaaab517c5bb16"
+    },
+    "experiment_runs": {
+      "rows": 116,
+      "sha256": "33bdc32523c47135dc3b34494cf90329f0f744ed6e1345c55030e9621c26f342"
+    },
+    "framework_alignments": {
+      "rows": 26,
+      "sha256": "630abf87b3bbd97bc720a7d9a14bc9456a14e0cd1d76f3398018889a91a1fb18"
+    },
+    "framework_revisions": {
+      "rows": 2,
+      "sha256": "cd11a52f5bd15f198ee7e7719d30872ee1aba2f4b23a8dfe732751430135fa83"
+    },
+    "hybrid_decision_records": {
+      "rows": 39,
+      "sha256": "a52905fb8463521367c1e87f29a2cc5774bffa94dd642201d19719af60a78ab0"
+    },
+    "metric_snapshots": {
+      "rows": 122,
+      "sha256": "0fa3f51b8ac8d5c5d97e2f139ed79ba22376bc8289580364b807346d0dc0c7c3"
+    },
+    "policy_identities": {
+      "rows": 8,
+      "sha256": "b03ae41aadfca6e1ae4980908a83448bdad65d50a842c866dad800f30af2729e"
+    },
+    "regression_findings": {
+      "rows": 0,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "security_configurations": {
+      "rows": 5,
+      "sha256": "7d5f2368c6cc59e648e713c97979119496362089bdb307695758fb7750384765"
+    },
+    "security_datasets": {
+      "rows": 2,
+      "sha256": "5bc0557320b768e6a8a4c9234a411a885212469f9ec3e5d4d1dbb76feea0ed24"
+    },
+    "security_decisions": {
+      "rows": 125,
+      "sha256": "4550e7b0d17397036338254e3df9420b58d4b2afe8c8b90e8aa80cb5c6328d3b"
+    },
+    "security_findings": {
+      "rows": 2,
+      "sha256": "e3c5a6e874192f2774c2a2342a761cf7a65475b59fdf1dd2f233434397fa32ce"
+    },
+    "security_test_cases": {
+      "rows": 30,
+      "sha256": "3d34e80b4b3560c347a679cb881ee16ff759d95fa799351587779f07fa301496"
+    },
+    "semantic_classification_records": {
+      "rows": 53,
+      "sha256": "5c6c27f123aafa41fcdde12f1dbfb852ebe2022dc0dbe5485bc047e5e538e0a7"
+    },
+    "test_execution_results": {
+      "rows": 125,
+      "sha256": "91ebafa5b3e4bbce942115680b7a2ec61ccc812134779af09e66e2fadb3997fa"
+    }
+  },
+  "local_history_unchanged": true,
+  "live_llm_calls": 0
+}

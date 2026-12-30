@@ -1,0 +1,29 @@
+{
+  "user_approved": true,
+  "removed_tables": [
+    "evaluation_revisions",
+    "execution_trace_events",
+    "experiment_guardrail_provenance",
+    "experiment_prompt_provenance",
+    "experiment_runs",
+    "hybrid_decision_records",
+    "metric_snapshots",
+    "regression_findings",
+    "security_configurations",
+    "security_datasets",
+    "security_decisions",
+    "security_findings",
+    "security_test_cases",
+    "semantic_classification_records",
+    "test_execution_results"
+  ],
+  "only_canonical_seed_rows": true,
+  "original_public_schema_restored": true,
+  "original_public_table_hashes": {
+    "alembic_version": {
+      "rows": 1,
+      "sha256": "58648156b3ccc506ad9127f019dc71b34148d231a4f868ac6a4c121b2e1e90d7"
+    }
+  },
+  "governance_retained": true
+}

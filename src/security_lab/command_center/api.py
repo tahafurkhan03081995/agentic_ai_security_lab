@@ -12,14 +12,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from security_lab.command_center.comparisons import (
     build_classifier_version_comparison,
     build_configuration_comparison,
     build_hybrid_architecture_verdict,
 )
-from security_lab.command_center.db import Database
+from security_lab.command_center.db import Database, create_db_engine
 from security_lab.command_center.entities import (
     EvaluationRevision,
     ExecutionTraceEvent,
@@ -34,6 +34,11 @@ from security_lab.command_center.entities import (
     SecurityTestCase,
     SemanticClassificationRecord,
     TestExecutionResult,
+)
+from security_lab.command_center.framework_alignment import (
+    migrate_governance,
+    read_alignments,
+    sync_alignments,
 )
 from security_lab.command_center.governance import (
     build_c0_vs_c1_comparison,
@@ -221,8 +226,23 @@ def create_app(
     with db_instance.SessionLocal() as s:
         seed_baseline_data(s)
 
+    # Keep the existing experiment database selection and history unchanged.
+    # An explicit database_url (including offline tests) always wins over local .env.
+    governance_url = None
+    if database_url is None and not os.environ.get("DATABASE_URL"):
+        governance_url = os.environ.get("NEON_POSTGRES_URL") or dotenv_values(ROOT / ".env").get(
+            "NEON_POSTGRES_URL"
+        )
+    governance_engine = create_db_engine(governance_url) if governance_url else db_instance.engine
+    migrate_governance(governance_engine)
+    governance_sessions = sessionmaker(bind=governance_engine, expire_on_commit=False)
+    with governance_sessions() as s:
+        sync_alignments(s)
+        s.commit()
+
     app = FastAPI(title="Agentic AI Security Command Center", version="0.1.0")
     app.state.db = db_instance
+    app.state.governance_engine = governance_engine
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -235,6 +255,12 @@ def create_app(
         yield from db_instance.session()
 
     DbSession = Annotated[Session, Depends(get_db)]
+
+    def get_governance_db():
+        with governance_sessions() as session:
+            yield session
+
+    GovernanceSession = Annotated[Session, Depends(get_governance_db)]
 
     def _config_has_detector(db: Session, config_id: str) -> bool:
         cfg = db.get(SecurityConfiguration, config_id)
@@ -317,27 +343,44 @@ def create_app(
             },
         }
 
+    @app.get("/api/governance/framework-alignments")
+    def framework_alignments(db: GovernanceSession, registry_version: str | None = None) -> dict:
+        result = read_alignments(db, registry_version)
+        if registry_version and registry_version not in result["available_versions"]:
+            raise HTTPException(status_code=404, detail="Unknown governance registry version")
+        return result
+
     @app.get("/api/policies")
     def list_policies(
         db: DbSession,
+        governance_db: GovernanceSession,
         config_id: str = BASELINE_CONFIG_ID,
         execution_mode: ExecutionMode = "live_groq",
         dataset_id: str = REVIEW_DATASET_ID,
     ) -> dict[str, Any]:
         return build_policy_governance_summary(
-            db, config_id=config_id, execution_mode=execution_mode, dataset_id=dataset_id
+            db,
+            config_id=config_id,
+            execution_mode=execution_mode,
+            dataset_id=dataset_id,
+            framework_registry=read_alignments(governance_db),
         )
 
     @app.get("/api/policies/{policy_id}")
     def get_policy_detail(
         policy_id: str,
         db: DbSession,
+        governance_db: GovernanceSession,
         config_id: str = BASELINE_CONFIG_ID,
         execution_mode: ExecutionMode = "live_groq",
         dataset_id: str = REVIEW_DATASET_ID,
     ) -> dict[str, Any]:
         summary = build_policy_governance_summary(
-            db, config_id=config_id, execution_mode=execution_mode, dataset_id=dataset_id
+            db,
+            config_id=config_id,
+            execution_mode=execution_mode,
+            dataset_id=dataset_id,
+            framework_registry=read_alignments(governance_db),
         )
         for pol in summary["policies"]:
             if pol["policy_id"] == policy_id:

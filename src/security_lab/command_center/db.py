@@ -16,6 +16,8 @@ def resolve_database_url(database_url: str | None = None) -> tuple[str, str]:
     """Return (url, backend_label). Uses DATABASE_URL (PostgreSQL/Neon) or local SQLite."""
     url = database_url or os.environ.get("DATABASE_URL")
     if url:
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://") :]
         label = "postgresql" if "postgres" in url.lower() else "custom"
         return url, label
     db_dir = ROOT / "data"
@@ -27,11 +29,22 @@ def resolve_database_url(database_url: str | None = None) -> tuple[str, str]:
 def create_db_engine(database_url: str | None = None) -> Engine:
     url, _ = resolve_database_url(database_url)
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args, future=True)
+    if url.startswith("postgresql"):
+        connect_args = {"connect_timeout": 10}
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    engine = create_engine(url, connect_args=connect_args, future=True)
+    if engine.dialect.name == "sqlite":
+        engine = engine.execution_options(schema_translate_map={"governance": None})
+
+    return engine
 
 
 def init_db(engine: Engine) -> None:
+    from security_lab.command_center.framework_alignment import migrate_governance
+
     Base.metadata.create_all(bind=engine)
+    migrate_governance(engine)
 
 
 class Database:
